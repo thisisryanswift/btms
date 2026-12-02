@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 
 interface ModalProps {
     isOpen: boolean;
@@ -10,6 +10,8 @@ interface ModalProps {
 }
 
 export function Modal({ isOpen, onClose, title, children, footer, maxWidth = 'max-w-md' }: ModalProps) {
+    const titleId = useId();
+
     useEffect(() => {
         const handleEscape = (e: KeyboardEvent) => {
             if (e.key === 'Escape') onClose();
@@ -36,19 +38,30 @@ export function Modal({ isOpen, onClose, title, children, footer, maxWidth = 'ma
                 <div
                     className="fixed inset-0 bg-black bg-opacity-50 transition-opacity"
                     onClick={onClose}
+                    aria-hidden="true"
                 />
 
-                <div className={`relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-900 text-left shadow-xl transition-all sm:my-8 w-full ${maxWidth}`}>
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby={titleId}
+                    className={`relative transform overflow-hidden rounded-lg bg-white dark:bg-gray-900 text-left shadow-xl transition-all sm:my-8 w-full ${maxWidth}`}
+                >
                     <div className="bg-white dark:bg-gray-900 px-4 pb-4 pt-5 sm:p-6 sm:pb-4">
                         <div className="flex items-center justify-between mb-4">
-                            <h3 className="text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100">
+                            <h3
+                                id={titleId}
+                                className="text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100"
+                            >
                                 {title}
                             </h3>
                             <button
+                                type="button"
                                 onClick={onClose}
-                                className="text-gray-400 hover:text-gray-500 dark:hover:text-gray-300"
+                                aria-label="Close modal"
+                                className="text-gray-400 hover:text-gray-500 dark:hover:text-gray-300 rounded-md p-1 transition-colors"
                             >
-                                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                                 </svg>
                             </button>
