@@ -1,6 +1,6 @@
 ---
 id: btm-udss
-status: open
+status: closed
 deps: [btm-1gho]
 links: []
 created: 2026-12-02T15:20:06Z
@@ -37,3 +37,9 @@ Implement the sync-ready `chrome.storage.local` split (ADR-0003), trim `BTMSSett
 - [ ] Unit tests cover storage CRUD, settings deep-merge/validation/import, and listener cleanup.
 - [ ] `npm run typecheck` and `npm run test:run` pass.
 
+
+## Notes
+
+**2026-12-02T15:44:49Z**
+
+Verified 1ce0f2d: npm run typecheck (0 errors), npm run test:run (4 files, 32/32 passed), npm run build (clean MV3 build).
