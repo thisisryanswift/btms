@@ -1,6 +1,6 @@
 ---
 id: btm-dd51
-status: open
+status: closed
 deps: [btm-5w8u, btm-675r, btm-oezu]
 links: []
 created: 2026-12-02T15:20:10Z
@@ -43,3 +43,9 @@ Replace `entrypoints/options.open-in-tab/` with a unified full-tab **Manager** (
 - [ ] Every setting shown in the UI is wired end-to-end; zero `alert()`/`confirm()` calls or DaisyUI classes remain.
 - [ ] `npm run typecheck`, `npm run test:run`, and `npm run build` pass.
 
+
+## Notes
+
+**2026-12-02T16:19:51Z**
+
+Verified 09035c9: npm run typecheck (0 errors), npm run test:run (17 files, 142/142 passed), npm run build (clean MV3 build).
