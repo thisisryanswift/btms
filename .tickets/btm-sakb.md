@@ -1,6 +1,6 @@
 ---
 id: btm-sakb
-status: open
+status: closed
 deps: []
 links: []
 created: 2026-12-02T15:19:13Z
@@ -49,3 +49,9 @@ Refactor BTMS around a sharp domain model (`GLOSSARY.md`) and three ADRs (`docs/
 - Firefox support.
 - Migrating legacy local Chrome session data (clean slate approved).
 
+
+## Notes
+
+**2026-12-02T16:20:51Z**
+
+Verified end-to-end on main (63bed2c): all 7 child slices merged and closed; npm run typecheck (0 errors), npm run test:run (17 files, 142/142 passed), npm run build (chrome-mv3 clean: no popup.html, RGBA icons 16/32/48/128, valid MV3 permissions + optional_host_permissions, sidepanel.html & options.html); dead code/deps/alert/confirm/DaisyUI verified absent.
