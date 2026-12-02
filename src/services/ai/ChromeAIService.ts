@@ -3,7 +3,7 @@ import type {
   LanguageModelCreateOptions,
   LanguageModelAvailability
 } from '../../types/chrome-ai';
-import type { Session, SessionTab } from '../../types/session';
+import type { SessionTab } from '../../types/session';
 
 /**
  * Service for Chrome Built-in AI (Gemini Nano) operations

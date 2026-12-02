@@ -1,4 +1,3 @@
-import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SettingsService } from '../services/SettingsService';
 import type { BTMSSettings } from '../types/settings';
@@ -36,22 +35,6 @@ export function useUpdateSettings() {
     },
     onError: (error) => {
       console.error('Failed to update settings:', error);
-    },
-  });
-}
-
-export function useUpdateSetting<K extends keyof BTMSSettings>(key: K) {
-  const queryClient = useQueryClient();
-  const settingsService = SettingsService.getInstance();
-
-  return useMutation({
-    mutationFn: (value: BTMSSettings[K]) => 
-      settingsService.updateSetting(key, value),
-    onSuccess: (newSettings) => {
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, newSettings);
-    },
-    onError: (error) => {
-      console.error(`Failed to update ${String(key)}:`, error);
     },
   });
 }
@@ -95,16 +78,4 @@ export function useImportSettings() {
       console.error('Failed to import settings:', error);
     },
   });
-}
-
-// Hook for listening to settings changes
-export function useSettingsListener(callback: (settings: BTMSSettings) => void) {
-  React.useEffect(() => {
-    const settingsService = SettingsService.getInstance();
-    settingsService.onSettingsChanged(callback);
-
-    return () => {
-      // Cleanup not needed for chrome.storage.onChanged
-    };
-  }, [callback]);
 }

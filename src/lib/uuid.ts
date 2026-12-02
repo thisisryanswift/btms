@@ -30,15 +30,3 @@ export function generatePrefixedSessionId(source: 'manual' | 'auto' | 'import' =
       return uuid;
   }
 }
-
-/**
- * Generate a URL-safe base64 ID
- */
-export function generateShortId(): string {
-  const array = new Uint8Array(8);
-  crypto.getRandomValues(array);
-  return btoa(String.fromCharCode(...array))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '');
-}

@@ -1,17 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ImportExportService } from '../services/ImportExportService';
 
 // Query keys for React Query
 export const IMPORT_EXPORT_QUERY_KEY = ['import-export'] as const;
-
-// Read hooks
-export function useImportExportStats() {
-  return useQuery({
-    queryKey: [...IMPORT_EXPORT_QUERY_KEY, 'stats'],
-    queryFn: () => ImportExportService.getInstance().getStatistics(),
-    staleTime: 1000 * 60 * 5, // 5 minutes
-  });
-}
 
 // Write hooks
 export function useExportSessions() {
@@ -54,27 +45,6 @@ export function useImportSessions() {
     },
     onError: (error: Error) => {
       console.error('❌ Failed to import sessions:', error);
-    },
-  });
-}
-
-export function useImportSingleSession() {
-  const queryClient = useQueryClient();
-  
-  return useMutation({
-    mutationFn: ({ jsonString, sessionId }: { jsonString: string; sessionId: string }) =>
-      ImportExportService.getInstance().importSingleSession(jsonString, sessionId),
-    onSuccess: (session) => {
-      // Invalidate session queries
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      queryClient.invalidateQueries({ queryKey: IMPORT_EXPORT_QUERY_KEY });
-      
-      console.log(`✅ Single session imported: ${session.name}`);
-      
-      return session;
-    },
-    onError: (error: Error) => {
-      console.error('❌ Failed to import single session:', error);
     },
   });
 }

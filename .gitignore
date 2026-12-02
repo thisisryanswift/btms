@@ -70,13 +70,4 @@ temp/
 # Chrome extension unpacked (if you unzip for testing)
 unpacked/
 
-# Beads local files (keep issues.jsonl, ignore runtime files)
-.beads/*.db
-.beads/*.db-shm
-.beads/*.db-wal
-.beads/*.sock
-.beads/*.pid
-.beads/*.lock
-.beads/*.log
-.beads/
 dev/

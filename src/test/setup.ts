@@ -1,8 +1,7 @@
-import '@testing-library/jest-dom'
-import { vi } from 'vitest'
+import '@testing-library/jest-dom';
+import { vi } from 'vitest';
 
-// Mock Chrome APIs
-global.chrome = {
+const chromeMock = {
   storage: {
     local: {
       get: vi.fn(),
@@ -15,6 +14,10 @@ global.chrome = {
       set: vi.fn(),
       remove: vi.fn(),
       clear: vi.fn(),
+    },
+    onChanged: {
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
     },
   },
   runtime: {
@@ -50,75 +53,21 @@ global.chrome = {
       addListener: vi.fn(),
     },
   },
-}
+};
 
-// Mock LanguageModel for Chrome AI
-global.LanguageModel = {
+const languageModelMock = {
   availability: vi.fn(),
   create: vi.fn(),
-}
+};
 
-// Add custom matchers
-expect.extend({
-  toBeValidSession(received) {
-    const required = ['id', 'name', 'createdAt', 'updatedAt', 'windows', 'tabCount', 'windowCount']
-    const missing = required.filter(field => !(field in received))
-    
-    if (missing.length === 0) {
-      return {
-        message: () => `expected ${received} not to be a valid session`,
-        pass: true,
-      }
-    }
-    
-    return {
-      message: () => `expected ${received} to be a valid session, but missing fields: ${missing.join(', ')}`,
-      pass: false,
-    }
-  },
-})
+Object.defineProperty(globalThis, 'chrome', {
+  value: chromeMock,
+  writable: true,
+  configurable: true,
+});
 
-// Global test utilities
-global.createMockSession = (overrides = {}) => ({
-  id: 'test-session-1',
-  name: 'Test Session',
-  createdAt: Date.now(),
-  updatedAt: Date.now(),
-  tags: [],
-  windows: [
-    {
-      id: 1,
-      focused: true,
-      incognito: false,
-      state: 'normal' as const,
-      tabs: [
-        {
-          id: 1,
-          index: 0,
-          url: 'https://example.com',
-          title: 'Example Page',
-          pinned: false,
-          active: true,
-        }
-      ],
-    }
-  ],
-  tabCount: 1,
-  windowCount: 1,
-  isAutoSave: false,
-  source: 'manual' as const,
-  ...overrides,
-})
-
-global.createMockTab = (overrides = {}) => ({
-  id: 1,
-  index: 0,
-  url: 'https://example.com',
-  title: 'Example Page',
-  pinned: false,
-  active: true,
-  groupId: undefined,
-  ...overrides,
-})
-
-console.log('🧪 Test environment initialized')
+Object.defineProperty(globalThis, 'LanguageModel', {
+  value: languageModelMock,
+  writable: true,
+  configurable: true,
+});

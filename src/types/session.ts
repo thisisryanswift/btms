@@ -33,11 +33,4 @@ interface SessionTab {
   groupTitle?: string;
 }
 
-interface SessionMetadata {
-  id: string;
-  size: number;
-  compressionRatio?: number;
-  checksum?: string;
-}
-
-export type { Session, SessionWindow, SessionTab, SessionMetadata };
+export type { Session, SessionWindow, SessionTab };
