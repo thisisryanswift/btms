@@ -1,6 +1,6 @@
 ---
 id: btm-675r
-status: open
+status: closed
 deps: [btm-udss, btm-5w8u]
 links: []
 created: 2026-12-02T15:20:08Z
@@ -36,3 +36,9 @@ Fix all Manifest V3 service worker lifecycle bugs and implement TSM-style Live S
 - [ ] Periodic alarms await settings, skip unchanged browser state, and prune Snapshots beyond `maxSnapshots`.
 - [ ] `npm run typecheck` and `npm run test:run` pass.
 
+
+## Notes
+
+**2026-12-02T16:05:56Z**
+
+Verified 32c9eb0: npm run typecheck (0 errors), npm run test:run (14 files, 115/115 passed), npm run build (clean MV3 build).
