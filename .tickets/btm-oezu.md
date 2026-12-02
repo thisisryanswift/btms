@@ -1,6 +1,6 @@
 ---
 id: btm-oezu
-status: open
+status: closed
 deps: [btm-udss]
 links: []
 created: 2026-12-02T15:20:08Z
@@ -39,3 +39,9 @@ Make AI Enrichment non-blocking, reliable, and support both Chrome Built-in AI (
 - [ ] `FallbackAIService` passes unit tests for domain extraction, word-boundary matching, and deterministic tags.
 - [ ] `npm run typecheck` and `npm run test:run` pass.
 
+
+## Notes
+
+**2026-12-02T15:56:26Z**
+
+Verified 9e20651: npm run typecheck (0 errors), npm run test:run (12 files, 93/93 passed), npm run build (clean MV3 build).

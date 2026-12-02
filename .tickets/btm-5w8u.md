@@ -1,6 +1,6 @@
 ---
 id: btm-5w8u
-status: open
+status: closed
 deps: [btm-udss]
 links: []
 created: 2026-12-02T15:20:07Z
@@ -42,3 +42,9 @@ Make core Session capture, update, restore, and import/export rock-solid and fai
 - [ ] Import rejects malformed/null entries and unsafe URL schemes.
 - [ ] `npm run typecheck` and `npm run test:run` pass.
 
+
+## Notes
+
+**2026-12-02T15:56:27Z**
+
+Verified 9e20651: npm run typecheck (0 errors), npm run test:run (12 files, 93/93 passed), npm run build (clean MV3 build).
