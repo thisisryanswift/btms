@@ -3,7 +3,7 @@ import { Modal } from './Modal';
 import type { Session, SessionTab } from '../types/session';
 import { useAIGeneration } from '../hooks/useAI';
 
-interface SessionEditModalProps {
+export interface SessionEditModalProps {
     isOpen: boolean;
     onClose: () => void;
     onSave: (id: string, updates: { name: string; summary?: string; tags: string[] }) => void;
@@ -13,7 +13,7 @@ interface SessionEditModalProps {
 // Sparkle icon for AI generation buttons
 function SparkleIcon({ className = "w-4 h-4" }: { className?: string }) {
     return (
-        <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
         </svg>
     );
@@ -22,10 +22,32 @@ function SparkleIcon({ className = "w-4 h-4" }: { className?: string }) {
 // Loading spinner component
 function Spinner({ className = "w-4 h-4" }: { className?: string }) {
     return (
-        <svg className={`${className} animate-spin`} fill="none" viewBox="0 0 24 24">
+        <svg className={`${className} animate-spin`} fill="none" viewBox="0 0 24 24" aria-hidden="true">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
         </svg>
+    );
+}
+
+interface AIGenerateButtonProps {
+    onClick: () => void;
+    isLoading: boolean;
+    disabled: boolean;
+    title: string;
+}
+
+function AIGenerateButton({ onClick, isLoading, disabled, title }: AIGenerateButtonProps) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={isLoading || disabled}
+            className="inline-flex items-center justify-center p-1.5 text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/30 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            title={title}
+            aria-label={title}
+        >
+            {isLoading ? <Spinner className="w-4 h-4" /> : <SparkleIcon className="w-4 h-4" />}
+        </button>
     );
 }
 
@@ -43,14 +65,15 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         return session.windows.flatMap(window => window.tabs);
     }, [session]);
 
+    // Reset form state whenever the modal opens or the target session changes
     useEffect(() => {
-        if (session) {
+        if (isOpen && session) {
             setName(session.name);
             setSummary(session.summary || '');
             setTagsString(session.tags.join(', '));
             setError(null);
         }
-    }, [session]);
+    }, [isOpen, session]);
 
     const handleGenerateName = async () => {
         if (allTabs.length === 0) {
@@ -65,7 +88,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             } else {
                 setError(result.error || 'Failed to generate name');
             }
-        } catch (err) {
+        } catch {
             setError('AI generation failed. Please try again.');
         }
     };
@@ -83,7 +106,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             } else {
                 setError(result.error || 'Failed to generate summary');
             }
-        } catch (err) {
+        } catch {
             setError('AI generation failed. Please try again.');
         }
     };
@@ -103,7 +126,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             } else {
                 setError(result.error || 'Failed to generate tags');
             }
-        } catch (err) {
+        } catch {
             setError('AI generation failed. Please try again.');
         }
     };
@@ -115,7 +138,6 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         }
         setError(null);
         try {
-            // Run all three in parallel
             const [nameResult, summaryResult, tagsResult] = await Promise.all([
                 generateName.mutateAsync(allTabs),
                 generateSummary.mutateAsync(allTabs),
@@ -134,7 +156,6 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                 setTagsString(mergedTags.join(', '));
             }
 
-            // Check for any failures
             const failures = [];
             if (!nameResult.success) failures.push('name');
             if (!summaryResult.success) failures.push('summary');
@@ -143,7 +164,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             if (failures.length > 0) {
                 setError(`Failed to generate: ${failures.join(', ')}`);
             }
-        } catch (err) {
+        } catch {
             setError('AI generation failed. Please try again.');
         }
     };
@@ -157,12 +178,14 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             .filter(t => t !== '');
 
         onSave(session.id, {
-            name,
-            summary: summary || undefined,
+            name: name.trim(),
+            summary: summary.trim() || undefined,
             tags
         });
         onClose();
     };
+
+    const hasNoTabs = allTabs.length === 0;
 
     const footer = (
         <>
@@ -184,35 +207,23 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         </>
     );
 
-    // AI generate button component for reusability
-    const AIGenerateButton = ({ onClick, isLoading, title }: { onClick: () => void; isLoading: boolean; title: string }) => (
-        <button
-            type="button"
-            onClick={onClick}
-            disabled={isLoading || allTabs.length === 0}
-            className="inline-flex items-center justify-center p-1.5 text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/30 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            title={title}
-        >
-            {isLoading ? <Spinner className="w-4 h-4" /> : <SparkleIcon className="w-4 h-4" />}
-        </button>
-    );
-
     return (
         <Modal isOpen={isOpen} onClose={onClose} title="Edit Session" footer={footer}>
             <div className="space-y-4">
-                {/* Error message */}
                 {error && (
-                    <div className="p-3 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md border border-red-200 dark:border-red-800">
+                    <div
+                        role="alert"
+                        className="p-3 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md border border-red-200 dark:border-red-800"
+                    >
                         {error}
                     </div>
                 )}
 
-                {/* Generate All button */}
                 <div className="flex justify-end">
                     <button
                         type="button"
                         onClick={handleGenerateAll}
-                        disabled={isGenerating || allTabs.length === 0}
+                        disabled={isGenerating || hasNoTabs}
                         className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-purple-200 dark:border-purple-800"
                     >
                         {isGenerating ? <Spinner className="w-4 h-4" /> : <SparkleIcon className="w-4 h-4" />}
@@ -220,7 +231,6 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                     </button>
                 </div>
 
-                {/* Session Name */}
                 <div>
                     <div className="flex items-center justify-between mb-1">
                         <label htmlFor="session-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -229,6 +239,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                         <AIGenerateButton
                             onClick={handleGenerateName}
                             isLoading={generateName.isPending}
+                            disabled={hasNoTabs}
                             title="Generate name with AI"
                         />
                     </div>
@@ -242,7 +253,6 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                     />
                 </div>
 
-                {/* Summary */}
                 <div>
                     <div className="flex items-center justify-between mb-1">
                         <label htmlFor="session-summary" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -251,6 +261,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                         <AIGenerateButton
                             onClick={handleGenerateSummary}
                             isLoading={generateSummary.isPending}
+                            disabled={hasNoTabs}
                             title="Generate summary with AI"
                         />
                     </div>
@@ -264,7 +275,6 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                     />
                 </div>
 
-                {/* Tags */}
                 <div>
                     <div className="flex items-center justify-between mb-1">
                         <label htmlFor="session-tags" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -273,6 +283,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                         <AIGenerateButton
                             onClick={handleGenerateTags}
                             isLoading={generateTags.isPending}
+                            disabled={hasNoTabs}
                             title="Generate tags with AI"
                         />
                     </div>
@@ -286,10 +297,9 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                     />
                 </div>
 
-                {/* AI Info */}
                 {allTabs.length > 0 && (
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                        ✨ AI will analyze {allTabs.length} tabs to generate suggestions
+                        AI will analyze {allTabs.length} {allTabs.length === 1 ? 'tab' : 'tabs'} to generate suggestions
                     </p>
                 )}
             </div>
