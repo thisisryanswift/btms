@@ -69,12 +69,6 @@ export default defineBackground(() => {
         await this.handleWindowClose(windowId);
       });
 
-      // Listen for extension messages
-      chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-        this.handleMessage(message, sender, sendResponse);
-        return true; // Keep channel open for async response
-      });
-
       // Listen for extension installation/update
       chrome.runtime.onInstalled.addListener(async (details) => {
         console.log(`📦 Extension ${details.reason}`);
@@ -121,32 +115,6 @@ export default defineBackground(() => {
       // Auto-save when the last window closes (browser shutdown)
       if (windows.length === 0) {
         await this.performAutoSave('browser_close');
-      }
-    }
-
-    async handleMessage(message: any, _sender: chrome.runtime.MessageSender, sendResponse: (response: any) => void) {
-      try {
-        switch (message.action) {
-          case 'forceAutoSave':
-            const session = await this.performAutoSave('manual');
-            sendResponse({ success: true, session });
-            break;
-
-          case 'getAutoSaveStatus':
-            const alarm = await chrome.alarms.get('autosave');
-            sendResponse({
-              enabled: this.settings?.autoSave?.enabled,
-              nextAlarm: alarm?.scheduledTime,
-              interval: this.settings?.autoSave?.intervalMinutes
-            });
-            break;
-
-          default:
-            sendResponse({ error: 'Unknown action' });
-        }
-      } catch (error: any) {
-        console.error('❌ Message handling error:', error);
-        sendResponse({ error: error.message });
       }
     }
 

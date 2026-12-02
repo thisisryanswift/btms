@@ -100,9 +100,11 @@ export class SettingsService {
   onSettingsChanged(callback: (settings: BTMSSettings) => void): void {
     chrome.storage.onChanged.addListener((changes: { [key: string]: chrome.storage.StorageChange }, namespace: string) => {
       if (namespace === 'sync' && changes[SETTINGS_STORAGE_KEY]) {
-        const newSettings = changes[SETTINGS_STORAGE_KEY].newValue;
-        console.log('🔄 Settings changed:', newSettings);
-        callback(newSettings);
+        const newSettings = changes[SETTINGS_STORAGE_KEY].newValue as BTMSSettings | undefined;
+        if (newSettings) {
+          console.log('🔄 Settings changed:', newSettings);
+          callback(newSettings);
+        }
       }
     });
   }

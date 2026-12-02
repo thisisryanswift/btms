@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import type { Session } from '../types/session';
 import { useDeleteSession, useRestoreSession, useUpdateSession } from '../hooks/useSessionMutations';
 import { useExportSessions } from '../hooks/useImportExport';

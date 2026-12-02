@@ -148,7 +148,7 @@ export function useRestoreSession() {
             state: window.state,
           });
 
-          if (!newWindow.id) {
+          if (!newWindow?.id) {
             throw new Error('Failed to create window');
           }
 
@@ -159,7 +159,7 @@ export function useRestoreSession() {
               url: tab.url,
               active: tab.active,
               discarded: true,
-            });
+            } as chrome.tabs.CreateProperties);
           }
 
           console.log('✅ Created window with discarded tabs:', newWindow.id);
@@ -171,7 +171,7 @@ export function useRestoreSession() {
             state: window.state,
           });
 
-          console.log('✅ Created window:', newWindow.id);
+          console.log('✅ Created window:', newWindow?.id);
         }
       }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useSessions, useSessionStats } from '../hooks/useSession';
 import { useCaptureCurrentSession } from '../hooks/useSessionMutations';
 import { useApplyTheme } from '../hooks/useApplyTheme';

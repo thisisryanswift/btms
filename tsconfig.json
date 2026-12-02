@@ -1,4 +1,5 @@
 {
+  "extends": "./.wxt/tsconfig.json",
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
@@ -24,15 +25,18 @@
       "~hooks/*": ["./src/hooks/*"],
       "~lib/*": ["./src/lib/*"],
       "~services/*": ["./src/services/*"],
-      "~stores/*": ["./src/stores/*"],
       "~types/*": ["./src/types/*"]
     }
   },
   "include": [
+    ".wxt/wxt.d.ts",
     "src/**/*.ts",
-    "src/**/*.tsx"
+    "src/**/*.tsx",
+    "entrypoints/**/*.ts",
+    "entrypoints/**/*.tsx"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    ".output"
   ]
 }

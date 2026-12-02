@@ -14,7 +14,7 @@ export { SESSIONS_STORAGE_KEY };
  */
 export async function getSessions(): Promise<Session[]> {
     const result = await chrome.storage.local.get(SESSIONS_STORAGE_KEY);
-    return result[SESSIONS_STORAGE_KEY] || [];
+    return (result[SESSIONS_STORAGE_KEY] as Session[] | undefined) || [];
 }
 
 /**

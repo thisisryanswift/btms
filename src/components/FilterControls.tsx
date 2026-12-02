@@ -1,5 +1,3 @@
-import React from 'react';
-
 interface FilterControlsProps {
     filterByAutoSave: boolean | null;
     onFilterAutoSaveChange: (value: boolean | null) => void;

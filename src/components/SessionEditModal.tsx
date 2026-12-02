@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Modal } from './Modal';
 import type { Session, SessionTab } from '../types/session';
 import { useAIGeneration } from '../hooks/useAI';
