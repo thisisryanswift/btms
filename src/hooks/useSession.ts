@@ -68,3 +68,18 @@ export function useSessionStats() {
     staleTime: 1 * 60 * 1000, // 1 minute
   });
 }
+
+// Re-export session mutation hooks for convenient single-import usage
+export {
+  useSaveSession,
+  useSaveAndCloseSession,
+  useCaptureCurrentSession,
+  useUpdateSession,
+  useUpdateSessionWithCurrentWindow,
+  useAddCurrentTabToSession,
+  useRemoveTabFromSession,
+  useUpdateTabInSession,
+  useDeleteSession,
+  useRestoreSession,
+  type RestoreSessionVariables,
+} from './useSessionMutations';

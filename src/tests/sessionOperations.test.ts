@@ -1,0 +1,486 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  addCurrentTabToSession,
+  removeTabFromSession,
+  saveAndCloseSession,
+  saveSession,
+  updateSessionWithCurrentWindow,
+  updateTabInSession,
+} from '../services/sessions/operations';
+import { SESSIONS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../lib/constants';
+import { DEFAULT_SETTINGS } from '../types/settings';
+import type { Session } from '../types/session';
+
+describe('session operations service', () => {
+  let localStore: Record<string, unknown>;
+  let syncStore: Record<string, unknown>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStore = {};
+    syncStore = {
+      [SETTINGS_STORAGE_KEY]: structuredClone(DEFAULT_SETTINGS),
+    };
+
+    (chrome as any).tabGroups = {
+      TAB_GROUP_ID_NONE: -1,
+      get: vi.fn(),
+      update: vi.fn(),
+    };
+
+    vi.mocked(chrome.storage.local.get).mockImplementation(async (keys?: any) => {
+      if (typeof keys === 'string') {
+        return { [keys]: localStore[keys] };
+      }
+      return { ...localStore };
+    });
+
+    vi.mocked(chrome.storage.local.set).mockImplementation(async (items: any) => {
+      Object.assign(localStore, items);
+    });
+
+    vi.mocked(chrome.storage.sync.get).mockImplementation(async (keys?: any) => {
+      if (typeof keys === 'string') {
+        return { [keys]: syncStore[keys] };
+      }
+      return { ...syncStore };
+    });
+  });
+
+  describe('saveSession', () => {
+    it('defaults to settings.capture.defaultScope ("current") and persists immediately with fallback name', async () => {
+      (chrome.windows.getCurrent as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        focused: true,
+        incognito: false,
+        state: 'normal',
+        tabs: [
+          {
+            id: 10,
+            index: 0,
+            url: 'https://github.com/org/repo',
+            title: 'Repo',
+            pinned: false,
+            active: true,
+            incognito: false,
+            groupId: -1,
+          },
+          {
+            id: 11,
+            index: 1,
+            url: 'https://github.com/org/repo/pulls',
+            title: 'PRs',
+            pinned: false,
+            active: false,
+            incognito: false,
+            groupId: -1,
+          },
+        ],
+      } as chrome.windows.Window);
+
+      const onSaved = vi.fn();
+      const saved = await saveSession({ onSaved });
+
+      expect(chrome.windows.getCurrent).toHaveBeenCalledTimes(1);
+      expect(chrome.windows.getAll).not.toHaveBeenCalled();
+      expect(saved.tabCount).toBe(2);
+      expect(saved.windowCount).toBe(1);
+      expect(saved.name.length).toBeGreaterThan(0);
+      expect(onSaved).toHaveBeenCalledWith(saved);
+
+      const stored = localStore[SESSIONS_STORAGE_KEY] as Session[];
+      expect(stored).toHaveLength(1);
+      expect(stored[0].id).toBe(saved.id);
+    });
+
+    it('supports explicit scope: "all" override', async () => {
+      (chrome.windows.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([
+        {
+          id: 1,
+          focused: true,
+          incognito: false,
+          state: 'normal',
+          tabs: [
+            {
+              id: 10,
+              index: 0,
+              url: 'https://a.example.com',
+              title: 'A',
+              pinned: false,
+              active: true,
+              incognito: false,
+              groupId: -1,
+            },
+          ],
+        },
+        {
+          id: 2,
+          focused: false,
+          incognito: false,
+          state: 'normal',
+          tabs: [
+            {
+              id: 20,
+              index: 0,
+              url: 'https://b.example.com',
+              title: 'B',
+              pinned: false,
+              active: true,
+              incognito: false,
+              groupId: -1,
+            },
+          ],
+        },
+      ] as chrome.windows.Window[]);
+
+      const saved = await saveSession({ scope: 'all', name: 'All Windows Work' });
+
+      expect(chrome.windows.getAll).toHaveBeenCalledTimes(1);
+      expect(saved.name).toBe('All Windows Work');
+      expect(saved.windowCount).toBe(2);
+      expect(saved.tabCount).toBe(2);
+    });
+  });
+
+  describe('saveAndCloseSession', () => {
+    it('persists before closing and creates a blank window when closing the last Chrome window', async () => {
+      const callOrder: string[] = [];
+
+      (chrome.windows.getCurrent as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        focused: true,
+        incognito: false,
+        state: 'normal',
+        tabs: [
+          {
+            id: 10,
+            index: 0,
+            url: 'https://example.com',
+            title: 'Example',
+            pinned: false,
+            active: true,
+            incognito: false,
+            groupId: -1,
+          },
+        ],
+      } as chrome.windows.Window);
+
+      (chrome.windows.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([
+        {
+          id: 1,
+          focused: true,
+          incognito: false,
+          state: 'normal',
+          tabs: [{ id: 10, url: 'https://example.com', title: 'Example' }],
+        },
+      ] as chrome.windows.Window[]);
+
+      vi.mocked(chrome.storage.local.set).mockImplementation(async (items: any) => {
+        callOrder.push('storage.set');
+        Object.assign(localStore, items);
+      });
+
+      vi.mocked(chrome.windows.create).mockImplementation(async () => {
+        callOrder.push('windows.create');
+        return { id: 99 } as chrome.windows.Window;
+      });
+
+      vi.mocked(chrome.windows.remove).mockImplementation(async () => {
+        callOrder.push('windows.remove');
+      });
+
+      const saved = await saveAndCloseSession({ scope: 'current' });
+
+      expect(saved.tabCount).toBe(1);
+      expect(callOrder).toEqual(['storage.set', 'windows.create', 'windows.remove']);
+      expect(chrome.windows.create).toHaveBeenCalledWith({});
+      expect(chrome.windows.remove).toHaveBeenCalledWith(1);
+    });
+
+    it('does NOT create a blank window when another normal window remains open', async () => {
+      (chrome.windows.getCurrent as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        focused: true,
+        incognito: false,
+        state: 'normal',
+        tabs: [
+          {
+            id: 10,
+            index: 0,
+            url: 'https://example.com',
+            title: 'Example',
+            pinned: false,
+            active: true,
+            incognito: false,
+            groupId: -1,
+          },
+        ],
+      } as chrome.windows.Window);
+
+      (chrome.windows.getAll as ReturnType<typeof vi.fn>).mockResolvedValue([
+        {
+          id: 1,
+          tabs: [{ id: 10 }],
+        },
+        {
+          id: 2,
+          tabs: [{ id: 20 }],
+        },
+      ] as chrome.windows.Window[]);
+
+      await saveAndCloseSession({ scope: 'current' });
+
+      expect(chrome.windows.create).not.toHaveBeenCalled();
+      expect(chrome.windows.remove).toHaveBeenCalledWith(1);
+    });
+
+    it('does NOT close any window or tab if persistence fails', async () => {
+      (chrome.windows.getCurrent as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 1,
+        focused: true,
+        incognito: false,
+        state: 'normal',
+        tabs: [
+          {
+            id: 10,
+            index: 0,
+            url: 'https://example.com',
+            title: 'Example',
+            pinned: false,
+            active: true,
+            incognito: false,
+            groupId: -1,
+          },
+        ],
+      } as chrome.windows.Window);
+
+      vi.mocked(chrome.storage.local.set).mockRejectedValue(new Error('Quota exceeded'));
+
+      await expect(saveAndCloseSession({ scope: 'current' })).rejects.toThrow('Quota exceeded');
+      expect(chrome.windows.create).not.toHaveBeenCalled();
+      expect(chrome.windows.remove).not.toHaveBeenCalled();
+      expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('updateSessionWithCurrentWindow', () => {
+    it('replaces windows/tabs and bumps updatedAt and counts', async () => {
+      const existing: Session = {
+        id: 'sess-1',
+        name: 'Research',
+        tags: ['work'],
+        windows: [
+          {
+            id: 1,
+            focused: true,
+            incognito: false,
+            state: 'normal',
+            tabs: [
+              {
+                id: 1,
+                index: 0,
+                url: 'https://old.example.com',
+                title: 'Old',
+                pinned: false,
+                active: true,
+              },
+            ],
+          },
+        ],
+        tabCount: 1,
+        windowCount: 1,
+        createdAt: 1000,
+        updatedAt: 1000,
+      };
+      localStore[SESSIONS_STORAGE_KEY] = [existing];
+
+      (chrome.windows.getCurrent as ReturnType<typeof vi.fn>).mockResolvedValue({
+        id: 5,
+        focused: true,
+        incognito: false,
+        state: 'maximized',
+        tabs: [
+          {
+            id: 50,
+            index: 0,
+            url: 'https://new1.example.com',
+            title: 'New 1',
+            pinned: true,
+            active: false,
+            incognito: false,
+            groupId: -1,
+          },
+          {
+            id: 51,
+            index: 1,
+            url: 'https://new2.example.com',
+            title: 'New 2',
+            pinned: false,
+            active: true,
+            incognito: false,
+            groupId: -1,
+          },
+        ],
+      } as chrome.windows.Window);
+
+      const updated = await updateSessionWithCurrentWindow('sess-1');
+
+      expect(updated.name).toBe('Research');
+      expect(updated.tabCount).toBe(2);
+      expect(updated.windowCount).toBe(1);
+      expect(updated.updatedAt).toBeGreaterThan(1000);
+      expect(updated.windows[0].tabs.map((t) => t.url)).toEqual([
+        'https://new1.example.com',
+        'https://new2.example.com',
+      ]);
+    });
+  });
+
+  describe('addCurrentTabToSession', () => {
+    it('appends the active tab to the session and updates counts and updatedAt', async () => {
+      const existing: Session = {
+        id: 'sess-1',
+        name: 'Reading List',
+        tags: [],
+        windows: [
+          {
+            id: 1,
+            focused: true,
+            incognito: false,
+            state: 'normal',
+            tabs: [
+              {
+                id: 1,
+                index: 0,
+                url: 'https://first.example.com',
+                title: 'First',
+                pinned: false,
+                active: true,
+              },
+            ],
+          },
+        ],
+        tabCount: 1,
+        windowCount: 1,
+        createdAt: 1000,
+        updatedAt: 1000,
+      };
+      localStore[SESSIONS_STORAGE_KEY] = [existing];
+
+      (chrome.tabs.query as ReturnType<typeof vi.fn>).mockResolvedValue([
+        {
+          id: 99,
+          index: 3,
+          url: 'https://second.example.com',
+          title: 'Second',
+          favIconUrl: 'https://second.example.com/favicon.ico',
+          pinned: false,
+          active: true,
+          groupId: -1,
+        } as chrome.tabs.Tab,
+      ]);
+
+      const updated = await addCurrentTabToSession('sess-1');
+
+      expect(chrome.tabs.query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+      expect(updated.tabCount).toBe(2);
+      expect(updated.windowCount).toBe(1);
+      expect(updated.updatedAt).toBeGreaterThan(1000);
+      expect(updated.windows[0].tabs).toHaveLength(2);
+      expect(updated.windows[0].tabs[1]).toMatchObject({
+        index: 1,
+        url: 'https://second.example.com',
+        title: 'Second',
+      });
+    });
+  });
+
+  describe('per-tab removal and editing', () => {
+    const baseSession: Session = {
+      id: 'sess-edit',
+      name: 'Editable',
+      tags: [],
+      windows: [
+        {
+          id: 1,
+          focused: true,
+          incognito: false,
+          state: 'normal',
+          tabs: [
+            {
+              id: 1,
+              index: 0,
+              url: 'https://one.example.com',
+              title: 'One',
+              pinned: false,
+              active: true,
+            },
+            {
+              id: 2,
+              index: 1,
+              url: 'https://two.example.com',
+              title: 'Two',
+              pinned: false,
+              active: false,
+            },
+          ],
+        },
+      ],
+      tabCount: 2,
+      windowCount: 1,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    it('removes a tab, re-indexes remaining tabs, and updates counts & updatedAt', async () => {
+      localStore[SESSIONS_STORAGE_KEY] = [structuredClone(baseSession)];
+
+      const updated = await removeTabFromSession('sess-edit', 0, 0);
+
+      expect(updated.tabCount).toBe(1);
+      expect(updated.windowCount).toBe(1);
+      expect(updated.updatedAt).toBeGreaterThan(1000);
+      expect(updated.windows[0].tabs).toHaveLength(1);
+      expect(updated.windows[0].tabs[0].url).toBe('https://two.example.com');
+      expect(updated.windows[0].tabs[0].index).toBe(0);
+    });
+
+    it('prunes a window when its last tab is removed', async () => {
+      const singleTabSession = structuredClone(baseSession);
+      singleTabSession.windows[0].tabs = [singleTabSession.windows[0].tabs[0]];
+      singleTabSession.tabCount = 1;
+      localStore[SESSIONS_STORAGE_KEY] = [singleTabSession];
+
+      const updated = await removeTabFromSession('sess-edit', 0, 0);
+
+      expect(updated.tabCount).toBe(0);
+      expect(updated.windowCount).toBe(0);
+      expect(updated.windows).toEqual([]);
+    });
+
+    it('updates a tab title, url, and pinned state inside a session', async () => {
+      localStore[SESSIONS_STORAGE_KEY] = [structuredClone(baseSession)];
+
+      const updated = await updateTabInSession('sess-edit', 0, 1, {
+        title: 'Two Renamed',
+        url: 'https://two-updated.example.com',
+        pinned: true,
+      });
+
+      expect(updated.updatedAt).toBeGreaterThan(1000);
+      expect(updated.windows[0].tabs[1]).toMatchObject({
+        title: 'Two Renamed',
+        url: 'https://two-updated.example.com',
+        pinned: true,
+      });
+    });
+
+    it('rejects unsafe URL schemes when editing a tab URL', async () => {
+      localStore[SESSIONS_STORAGE_KEY] = [structuredClone(baseSession)];
+
+      await expect(
+        updateTabInSession('sess-edit', 0, 0, { url: 'javascript:alert(1)' })
+      ).rejects.toThrow(/unsafe url/i);
+    });
+  });
+});
