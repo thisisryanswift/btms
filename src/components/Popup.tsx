@@ -19,7 +19,6 @@ export function Popup() {
     console.log('Save button clicked');
     captureSession.mutate({
       name: undefined,
-      autoSave: false,
       activeOnly: false,
       useAINaming: useAINaming
     });

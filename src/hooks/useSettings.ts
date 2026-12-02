@@ -1,14 +1,23 @@
+import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SettingsService } from '../services/SettingsService';
-import type { BTMSSettings } from '../types/settings';
-
-// Query keys for React Query
-export const SETTINGS_QUERY_KEY = ['settings'] as const;
+import type { BTMSSettings, DeepPartial } from '../types/settings';
+import { QUERY_KEYS } from '../lib/constants';
 
 // Read hooks
 export function useSettings() {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const unsubscribe = SettingsService.getInstance().onSettingsChanged(() => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings });
+    });
+
+    return unsubscribe;
+  }, [queryClient]);
+
   return useQuery({
-    queryKey: SETTINGS_QUERY_KEY,
+    queryKey: QUERY_KEYS.settings,
     queryFn: () => SettingsService.getInstance().getSettings(),
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
@@ -28,10 +37,10 @@ export function useUpdateSettings() {
   const settingsService = SettingsService.getInstance();
 
   return useMutation({
-    mutationFn: (updates: Partial<BTMSSettings>) => 
+    mutationFn: (updates: DeepPartial<BTMSSettings>) =>
       settingsService.updateSettings(updates),
     onSuccess: (newSettings) => {
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, newSettings);
+      queryClient.setQueryData(QUERY_KEYS.settings, newSettings);
     },
     onError: (error) => {
       console.error('Failed to update settings:', error);
@@ -46,7 +55,7 @@ export function useResetSettings() {
   return useMutation({
     mutationFn: () => settingsService.resetSettings(),
     onSuccess: (newSettings) => {
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, newSettings);
+      queryClient.setQueryData(QUERY_KEYS.settings, newSettings);
     },
     onError: (error) => {
       console.error('Failed to reset settings:', error);
@@ -69,10 +78,10 @@ export function useImportSettings() {
   const settingsService = SettingsService.getInstance();
 
   return useMutation({
-    mutationFn: (jsonString: string) => 
+    mutationFn: (jsonString: string) =>
       settingsService.importSettings(jsonString),
     onSuccess: (newSettings) => {
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, newSettings);
+      queryClient.setQueryData(QUERY_KEYS.settings, newSettings);
     },
     onError: (error) => {
       console.error('Failed to import settings:', error);

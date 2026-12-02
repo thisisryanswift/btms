@@ -18,43 +18,38 @@ export function OptionsApp() {
   useApplyTheme();
 
   // Handle form field changes
-  const handleSettingChange = (key: string, value: any) => {
+  const handleSettingChange = (key: string, value: unknown) => {
     if (settings) {
       const keys = key.split('.');
-      let updatedSettings = { ...settings };
-      let current: any = updatedSettings;
+      const updatedSettings = structuredClone(settings) as Record<string, any>;
+      let current: Record<string, any> = updatedSettings;
 
-      // Navigate to the nested property
       for (let i = 0; i < keys.length - 1; i++) {
-        current[keys[i]] = { ...current[keys[i]] };
         current = current[keys[i]];
       }
 
-      // Set the final property
       current[keys[keys.length - 1]] = value;
 
       updateSettingsMutation.mutate(updatedSettings);
       setIsDirty(true);
-      // Clear dirty state after successful save
       setTimeout(() => setIsDirty(false), 500);
     }
   };
 
-  // Toggle dark mode
+  // Toggle theme
   const toggleDarkMode = () => {
     if (settings) {
-      const modes = ['light', 'dark', 'system'];
+      const modes = ['light', 'dark', 'system'] as const;
       const currentIndex = modes.indexOf(settings.appearance.theme);
       const nextIndex = (currentIndex + 1) % modes.length;
       handleSettingChange('appearance.theme', modes[nextIndex]);
     }
   };
 
-  // Render settings sections
   const renderGeneralSettings = () => (
     <div className="space-y-6">
       <div>
-        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Appearance</h3>
+        <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Appearance & Behavior</h3>
 
         <div className="space-y-4">
           {/* Theme Toggle */}
@@ -75,31 +70,56 @@ export function OptionsApp() {
             </button>
           </div>
 
-          {/* Language */}
+          {/* Default Capture Scope */}
           <div className="flex items-center justify-between">
             <div>
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Language</label>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">More languages coming soon</p>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Default Capture Scope</label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Capture only the current window or all open windows by default</p>
             </div>
-            <div className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-gray-50 dark:bg-gray-800 text-gray-500 dark:text-gray-400 text-sm">
-              English
-            </div>
+            <select
+              value={settings?.capture.defaultScope || 'current'}
+              onChange={(e) => handleSettingChange('capture.defaultScope', e.target.value as 'current' | 'all')}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              disabled={!settings || updateSettingsMutation.isPending}
+            >
+              <option value="current">Current window</option>
+              <option value="all">All windows</option>
+            </select>
           </div>
 
-          {/* Lazy Load Tabs */}
+          {/* Lazy Restore */}
           <div className="flex items-center justify-between">
             <div>
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Lazy Load Tabs</label>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Restore tabs without loading until clicked (faster restore)</p>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Lazy Restore</label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Reopen tabs in a discarded state until clicked to save memory</p>
             </div>
             <button
-              onClick={() => settings && handleSettingChange('session.lazyLoadTabs', !settings.session.lazyLoadTabs)}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.session.lazyLoadTabs ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
+              onClick={() => settings && handleSettingChange('restore.lazyLoad', !settings.restore.lazyLoad)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.restore.lazyLoad ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
                 }`}
               disabled={!settings || updateSettingsMutation.isPending}
             >
               <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.session.lazyLoadTabs ? 'translate-x-6' : 'translate-x-1'
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.restore.lazyLoad ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+              />
+            </button>
+          </div>
+
+          {/* Restore Tab Groups */}
+          <div className="flex items-center justify-between">
+            <div>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Restore Tab Groups</label>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Recreate saved tab group names and colors when restoring a Session</p>
+            </div>
+            <button
+              onClick={() => settings && handleSettingChange('restore.restoreTabGroups', !settings.restore.restoreTabGroups)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.restore.restoreTabGroups ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
+                }`}
+              disabled={!settings || updateSettingsMutation.isPending}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.restore.restoreTabGroups ? 'translate-x-6' : 'translate-x-1'
                   }`}
               />
             </button>
@@ -111,134 +131,151 @@ export function OptionsApp() {
 
   const renderAISettings = () => (
     <div className="space-y-6">
-      <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">AI Features</h3>
+      <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">AI Enrichment</h3>
 
       <div className="space-y-4">
-        {/* AI Naming */}
+        {/* Auto Enrich */}
         <div className="flex items-center justify-between">
           <div>
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Automatic Session Naming</label>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Use AI to generate session names</p>
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Automatic AI Enrichment</label>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Generate Session name, summary, and tags asynchronously after saving</p>
           </div>
           <button
-            onClick={() => settings && handleSettingChange('ai.autoNaming', !settings.ai.autoNaming)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.ai.autoNaming ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
+            onClick={() => settings && handleSettingChange('ai.autoEnrich', !settings.ai.autoEnrich)}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.ai.autoEnrich ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
               }`}
             disabled={!settings || updateSettingsMutation.isPending}
           >
             <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.ai.autoNaming ? 'translate-x-6' : 'translate-x-1'
-                }`}
-            />
-          </button>
-        </div>
-
-        {/* AI Summaries */}
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Session Summaries</label>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Generate AI summaries for sessions</p>
-          </div>
-          <button
-            onClick={() => settings && handleSettingChange('ai.summaries', !settings.ai.summaries)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.ai.summaries ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-              }`}
-            disabled={!settings || updateSettingsMutation.isPending}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.ai.summaries ? 'translate-x-6' : 'translate-x-1'
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.ai.autoEnrich ? 'translate-x-6' : 'translate-x-1'
                 }`}
             />
           </button>
         </div>
 
         {/* AI Provider */}
-        {settings?.ai.autoNaming && (
-          <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between">
+          <div>
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">AI Provider</label>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Choose the provider for AI Enrichment</p>
+          </div>
+          <select
+            value={settings?.ai.provider || 'chrome'}
+            onChange={(e) => handleSettingChange('ai.provider', e.target.value as 'chrome' | 'local' | 'fallback')}
+            className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            disabled={!settings || updateSettingsMutation.isPending}
+          >
+            <option value="chrome">Chrome Built-in AI</option>
+            <option value="local">Local Endpoint (OpenAI-compatible)</option>
+            <option value="fallback">Rule-based Fallback</option>
+          </select>
+        </div>
+
+        {/* Local Endpoint Config */}
+        {settings?.ai.provider === 'local' && (
+          <div className="space-y-3 pt-2 border-t border-gray-200 dark:border-gray-700">
             <div>
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">AI Provider</label>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Choose AI service for session naming</p>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1">Base URL</label>
+              <input
+                type="text"
+                value={settings.ai.localEndpoint.baseUrl}
+                onChange={(e) => handleSettingChange('ai.localEndpoint.baseUrl', e.target.value)}
+                placeholder="http://localhost:11434/v1"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-sm"
+              />
             </div>
-            <select
-              value={settings?.ai.provider || 'chrome'}
-              onChange={(e) => handleSettingChange('ai.provider', e.target.value as 'chrome' | 'openai' | 'fallback')}
-              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              disabled={!settings || updateSettingsMutation.isPending}
-            >
-              <option value="chrome">Chrome Built-in AI</option>
-              <option value="openai">OpenAI GPT</option>
-              <option value="fallback">Rule-based Fallback</option>
-            </select>
+            <div>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1">Model</label>
+              <input
+                type="text"
+                value={settings.ai.localEndpoint.model}
+                onChange={(e) => handleSettingChange('ai.localEndpoint.model', e.target.value)}
+                placeholder="qwen2.5:7b"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-1">API Key (optional)</label>
+              <input
+                type="password"
+                value={settings.ai.localEndpoint.apiKey}
+                onChange={(e) => handleSettingChange('ai.localEndpoint.apiKey', e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-sm"
+              />
+            </div>
           </div>
         )}
       </div>
     </div>
   );
 
-  const renderAutoSaveSettings = () => (
+  const renderSnapshotsSettings = () => (
     <div className="space-y-6">
-      <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Auto-Save</h3>
+      <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Recovery Snapshots</h3>
 
       <div className="space-y-4">
-        {/* Auto-Save Enabled */}
+        {/* Snapshots Enabled */}
         <div className="flex items-center justify-between">
           <div>
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Enable Auto-Save</label>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Automatically save your current tabs at regular intervals</p>
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Enable Automatic Snapshots</label>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Automatically capture recovery Snapshots separately from your saved Sessions</p>
           </div>
           <button
-            onClick={() => settings && handleSettingChange('autoSave.enabled', !settings!.autoSave.enabled)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.autoSave.enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
+            onClick={() => settings && handleSettingChange('snapshots.enabled', !settings.snapshots.enabled)}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.snapshots.enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
               }`}
             disabled={!settings || updateSettingsMutation.isPending}
           >
             <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.autoSave.enabled ? 'translate-x-6' : 'translate-x-1'
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.snapshots.enabled ? 'translate-x-6' : 'translate-x-1'
                 }`}
             />
           </button>
         </div>
 
-        {/* Auto-Save Interval */}
-        {settings?.autoSave.enabled && (
-          <div>
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-2">
-              Auto-Save Interval: {settings.autoSave.intervalMinutes} minutes
-            </label>
-            <input
-              type="range"
-              min="1"
-              max="60"
-              value={settings.autoSave.intervalMinutes}
-              onChange={(e) => handleSettingChange('autoSave.intervalMinutes', parseInt(e.target.value))}
-              className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
-            />
-            <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
-              <span>1 min</span>
-              <span>30 min</span>
-              <span>60 min</span>
+        {/* Snapshot Interval */}
+        {settings?.snapshots.enabled && (
+          <>
+            <div>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-2">
+                Snapshot Interval: {settings.snapshots.intervalMinutes} minutes
+              </label>
+              <input
+                type="range"
+                min="1"
+                max="60"
+                value={settings.snapshots.intervalMinutes}
+                onChange={(e) => handleSettingChange('snapshots.intervalMinutes', parseInt(e.target.value, 10))}
+                className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+              />
+              <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                <span>1 min</span>
+                <span>30 min</span>
+                <span>60 min</span>
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* Save on Startup */}
-        <div className="flex items-center justify-between">
-          <div>
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Save on Startup</label>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Capture a snapshot of all open tabs when Chrome starts</p>
-          </div>
-          <button
-            onClick={() => settings && handleSettingChange('autoSave.saveOnStartup', !settings.autoSave.saveOnStartup)}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.autoSave.saveOnStartup ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
-              }`}
-            disabled={!settings || updateSettingsMutation.isPending}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.autoSave.saveOnStartup ? 'translate-x-6' : 'translate-x-1'
-                }`}
-            />
-          </button>
-        </div>
+            <div>
+              <label className="text-sm font-medium text-gray-700 dark:text-gray-300 block mb-2">
+                Maximum Snapshots Kept: {settings.snapshots.maxSnapshots}
+              </label>
+              <input
+                type="range"
+                min="5"
+                max="100"
+                step="5"
+                value={settings.snapshots.maxSnapshots}
+                onChange={(e) => handleSettingChange('snapshots.maxSnapshots', parseInt(e.target.value, 10))}
+                className="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+              />
+              <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                <span>5</span>
+                <span>50</span>
+                <span>100</span>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -248,10 +285,29 @@ export function OptionsApp() {
       <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">Privacy & Data</h3>
 
       <div className="space-y-4">
+        {/* Save Incognito */}
+        <div className="flex items-center justify-between">
+          <div>
+            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Include Incognito Windows</label>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Allow capturing tabs from incognito windows</p>
+          </div>
+          <button
+            onClick={() => settings && handleSettingChange('privacy.saveIncognito', !settings.privacy.saveIncognito)}
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${settings?.privacy.saveIncognito ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
+              }`}
+            disabled={!settings || updateSettingsMutation.isPending}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${settings?.privacy.saveIncognito ? 'translate-x-6' : 'translate-x-1'
+                }`}
+            />
+          </button>
+        </div>
+
         {/* Exclude URLs */}
         <div>
           <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Excluded URLs</label>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-2">URLs matching these patterns will be excluded from sessions (one per line, e.g. *://localhost/*)</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-2">URLs matching these patterns will be excluded from Sessions and Snapshots (one per line, e.g. *://localhost/*)</p>
           <textarea
             rows={4}
             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -298,7 +354,7 @@ export function OptionsApp() {
                             alert(`Import failed: ${error.message}`);
                           }
                         });
-                      } catch (error) {
+                      } catch {
                         alert('Invalid file format. Please select a valid BTMS export file.');
                       }
                     };
@@ -318,7 +374,6 @@ export function OptionsApp() {
               onClick={() => {
                 exportSettingsMutation.mutate(undefined, {
                   onSuccess: (jsonString) => {
-                    // Create and download file
                     const blob = new Blob([jsonString], { type: 'application/json' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
@@ -351,7 +406,7 @@ export function OptionsApp() {
                       try {
                         const jsonString = event.target?.result as string;
                         importSettingsMutation.mutate(jsonString);
-                      } catch (error) {
+                      } catch {
                         alert('Invalid settings file');
                       }
                     };
@@ -409,16 +464,10 @@ export function OptionsApp() {
         <p className="text-xs text-gray-500 dark:text-gray-500">
           AI-powered browser session management
         </p>
-        <div className="pt-2">
-          <p className="text-xs text-gray-500 italic">
-            Project resources and documentation coming soon
-          </p>
-        </div>
       </div>
     </div>
   );
 
-  // Loading state
   if (isLoading) {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
@@ -427,12 +476,11 @@ export function OptionsApp() {
     );
   }
 
-  // Get current section content
   const renderCurrentSection = () => {
     switch (activeSection) {
       case 'general': return renderGeneralSettings();
       case 'ai': return renderAISettings();
-      case 'autosave': return renderAutoSaveSettings();
+      case 'snapshots': return renderSnapshotsSettings();
       case 'privacy': return renderPrivacySettings();
       case 'about': return renderAboutSection();
       default: return renderGeneralSettings();
@@ -444,7 +492,7 @@ export function OptionsApp() {
       <div className="max-w-6xl mx-auto py-6 px-4">
         {/* Header */}
         <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Settings</h1>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Manager Settings</h1>
           <p className="text-gray-600 dark:text-gray-400 mt-1">Configure your BTMS experience</p>
         </div>
 
@@ -454,8 +502,8 @@ export function OptionsApp() {
             <nav className="space-y-1">
               {[
                 { id: 'general', label: 'General', icon: '⚙️' },
-                { id: 'ai', label: 'AI Features', icon: '🤖' },
-                { id: 'autosave', label: 'Auto-Save', icon: '💾' },
+                { id: 'ai', label: 'AI Enrichment', icon: '🤖' },
+                { id: 'snapshots', label: 'Snapshots', icon: '💾' },
                 { id: 'privacy', label: 'Privacy & Data', icon: '🔒' },
                 { id: 'about', label: 'About', icon: 'ℹ️' },
               ].map((section) => (

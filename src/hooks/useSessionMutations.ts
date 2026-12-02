@@ -3,6 +3,7 @@ import type { Session } from '../types/session';
 import { captureAllWindows } from '../services/sessions/capture';
 import { generateSessionId } from '../lib/uuid';
 import { addSession, deleteSession, getSession, updateSession } from '../lib/storage';
+import { QUERY_KEYS } from '../lib/constants';
 import { SettingsService } from '../services/SettingsService';
 import { AIService } from '../services/ai/AIService';
 
@@ -14,7 +15,7 @@ export function useUpdateSession() {
       await updateSession(id, updates);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },
     onError: (error) => {
       console.error('❌ Failed to update session:', error);
@@ -25,7 +26,6 @@ export function useUpdateSession() {
 // Session capture using unified capture service
 async function captureCurrentSession(options: {
   name?: string;
-  autoSave?: boolean;
   activeOnly?: boolean;
   useAINaming?: boolean;
 }): Promise<Session> {
@@ -43,7 +43,7 @@ async function captureCurrentSession(options: {
   });
 
   // Flatten tabs for AI naming
-  const allTabs = captured.windows.flatMap(w => w.tabs);
+  const allTabs = captured.windows.flatMap((w) => w.tabs);
 
   // Generate AI name if requested and no manual name provided
   let sessionName = options.name;
@@ -64,18 +64,17 @@ async function captureCurrentSession(options: {
     }
   }
 
-  // Create session using captured data
+  // Create intentional Session using captured data
+  const now = Date.now();
   const session: Session = {
     id: generateSessionId(),
-    name: sessionName || `Session ${new Date().toLocaleString()}`,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    name: sessionName || `Session ${new Date(now).toLocaleString()}`,
+    createdAt: now,
+    updatedAt: now,
     tags: [],
     windows: captured.windows,
     tabCount: captured.tabCount,
     windowCount: captured.windowCount,
-    isAutoSave: options.autoSave ?? false,
-    source: 'manual' as const,
   };
 
   // Save to storage using shared utility
@@ -92,7 +91,7 @@ export function useCaptureCurrentSession() {
     mutationFn: captureCurrentSession,
     onSuccess: () => {
       console.log('🔄 Invalidating sessions cache');
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },
     onError: (error) => {
       console.error('❌ Failed to capture session:', error);
@@ -108,7 +107,7 @@ export function useDeleteSession() {
       await deleteSession(id);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },
   });
 }
@@ -127,13 +126,13 @@ export function useRestoreSession() {
         throw new Error('Session not found');
       }
 
-      // Get current settings to check lazy loading preference
+      // Get current settings to check Lazy Restore preference
       const settingsService = SettingsService.getInstance();
       const settings = await settingsService.getSettings();
-      const useLazyLoading = settings.session.lazyLoadTabs;
+      const useLazyRestore = settings.restore.lazyLoad;
 
       console.log('📋 Restoring session with', session.windows.length, 'windows and', session.tabCount, 'tabs');
-      console.log('🐌 Lazy loading:', useLazyLoading ? 'enabled' : 'disabled');
+      console.log('🐌 Lazy Restore:', useLazyRestore ? 'enabled' : 'disabled');
 
       // Restore each window
       for (const window of session.windows) {
@@ -141,8 +140,8 @@ export function useRestoreSession() {
 
         console.log('🪟 Creating window with', window.tabs.length, 'tabs');
 
-        if (useLazyLoading) {
-          // Lazy loading: Create window first, then add discarded tabs
+        if (useLazyRestore) {
+          // Lazy Restore: Create window first, then add discarded tabs
           const newWindow = await chrome.windows.create({
             focused: window.focused,
             state: window.state,
@@ -166,7 +165,7 @@ export function useRestoreSession() {
         } else {
           // Normal loading: Create window with all tabs at once
           const newWindow = await chrome.windows.create({
-            url: window.tabs.map(tab => tab.url),
+            url: window.tabs.map((tab) => tab.url),
             focused: window.focused,
             state: window.state,
           });
@@ -179,7 +178,7 @@ export function useRestoreSession() {
     },
     onSuccess: (session) => {
       console.log('✅ Session restored successfully:', session.name);
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },
     onError: (error) => {
       console.error('❌ Failed to restore session:', error);

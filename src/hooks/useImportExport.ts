@@ -1,8 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ImportExportService } from '../services/ImportExportService';
-
-// Query keys for React Query
-export const IMPORT_EXPORT_QUERY_KEY = ['import-export'] as const;
+import { QUERY_KEYS } from '../lib/constants';
 
 // Write hooks
 export function useExportSessions() {
@@ -19,7 +17,7 @@ export function useExportSessions() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      
+
       console.log('✅ Sessions exported successfully');
     },
     onError: (error: Error) => {
@@ -30,17 +28,15 @@ export function useExportSessions() {
 
 export function useImportSessions() {
   const queryClient = useQueryClient();
-  
+
   return useMutation({
-    mutationFn: (jsonString: string) => 
+    mutationFn: (jsonString: string) =>
       ImportExportService.getInstance().importSessions(jsonString),
     onSuccess: (result) => {
-      // Invalidate session queries
-      queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      queryClient.invalidateQueries({ queryKey: IMPORT_EXPORT_QUERY_KEY });
-      
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
+
       console.log(`✅ Import completed: ${result.imported} sessions imported`);
-      
+
       return result;
     },
     onError: (error: Error) => {

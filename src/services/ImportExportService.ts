@@ -104,17 +104,24 @@ export class ImportExportService {
       for (const sessionData of importData.sessions) {
         try {
           // Create new session with fresh ID and timestamps
+          const now = Date.now();
           const newSession: Session = {
-            ...sessionData,
             id: generatePrefixedSessionId('import'),
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            source: 'import' as const,
-            isAutoSave: false,
+            name: sessionData.name,
+            summary: sessionData.summary,
+            tags: Array.isArray(sessionData.tags) ? sessionData.tags : [],
+            windows: sessionData.windows,
+            tabCount:
+              typeof sessionData.tabCount === 'number'
+                ? sessionData.tabCount
+                : sessionData.windows.reduce((sum: number, w: any) => sum + w.tabs.length, 0),
+            windowCount:
+              typeof sessionData.windowCount === 'number'
+                ? sessionData.windowCount
+                : sessionData.windows.length,
+            createdAt: now,
+            updatedAt: now,
           };
-
-          // Remove exported flag
-          delete (newSession as any).exported;
 
           // Check for duplicate content (same name and similar tabs)
           const isDuplicate = this.isDuplicateContent(newSession, existingSessions);
@@ -234,17 +241,13 @@ export class ImportExportService {
    */
   async getStatistics(): Promise<{
     totalSessions: number;
-    autoSaves: number;
-    manualSaves: number;
-    importedSessions: number;
+    totalTabs: number;
   }> {
     const sessions = await getSessions();
 
     return {
       totalSessions: sessions.length,
-      autoSaves: sessions.filter(s => s.isAutoSave).length,
-      manualSaves: sessions.filter(s => !s.isAutoSave && s.source !== 'import').length,
-      importedSessions: sessions.filter(s => s.source === 'import').length,
+      totalTabs: sessions.reduce((sum, s) => sum + s.tabCount, 0),
     };
   }
 }

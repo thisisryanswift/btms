@@ -1,5 +1,156 @@
-import { DEFAULT_SETTINGS, type BTMSSettings } from '../types/settings';
+import { DEFAULT_SETTINGS, type BTMSSettings, type DeepPartial } from '../types/settings';
 import { SETTINGS_STORAGE_KEY } from '../lib/constants';
+
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const VALID_THEMES = new Set(['light', 'dark', 'system']);
+const VALID_CAPTURE_SCOPES = new Set(['current', 'all']);
+const VALID_AI_PROVIDERS = new Set(['chrome', 'local', 'fallback']);
+const KNOWN_SECTIONS = new Set(Object.keys(DEFAULT_SETTINGS));
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function cloneDefaults(): BTMSSettings {
+  return structuredClone(DEFAULT_SETTINGS);
+}
+
+function hasDangerousKeys(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some((item) => hasDangerousKeys(item));
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (DANGEROUS_KEYS.has(key)) {
+      return true;
+    }
+    if (hasDangerousKeys(value[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertOptionalBoolean(obj: Record<string, unknown>, key: string): void {
+  if (key in obj && obj[key] !== undefined && typeof obj[key] !== 'boolean') {
+    throw new Error(`Invalid boolean for ${key}`);
+  }
+}
+
+function assertOptionalString(obj: Record<string, unknown>, key: string): void {
+  if (key in obj && obj[key] !== undefined && typeof obj[key] !== 'string') {
+    throw new Error(`Invalid string for ${key}`);
+  }
+}
+
+function assertOptionalPositiveNumber(obj: Record<string, unknown>, key: string): void {
+  if (key in obj && obj[key] !== undefined) {
+    const val = obj[key];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+      throw new Error(`Invalid positive number for ${key}`);
+    }
+  }
+}
+
+function validateImportedPayload(payload: unknown): DeepPartial<BTMSSettings> {
+  if (!isPlainObject(payload)) {
+    throw new Error('Invalid settings file format');
+  }
+
+  if (hasDangerousKeys(payload)) {
+    throw new Error('Invalid settings file format: disallowed keys');
+  }
+
+  const recognizedSections = Object.keys(payload).filter((k) => KNOWN_SECTIONS.has(k));
+  if (recognizedSections.length === 0) {
+    throw new Error('Invalid settings file format: no recognized settings');
+  }
+
+  if ('appearance' in payload && payload.appearance !== undefined) {
+    if (!isPlainObject(payload.appearance)) {
+      throw new Error('Invalid appearance settings');
+    }
+    if (
+      'theme' in payload.appearance &&
+      payload.appearance.theme !== undefined &&
+      (typeof payload.appearance.theme !== 'string' || !VALID_THEMES.has(payload.appearance.theme))
+    ) {
+      throw new Error('Invalid theme value');
+    }
+  }
+
+  if ('capture' in payload && payload.capture !== undefined) {
+    if (!isPlainObject(payload.capture)) {
+      throw new Error('Invalid capture settings');
+    }
+    if (
+      'defaultScope' in payload.capture &&
+      payload.capture.defaultScope !== undefined &&
+      (typeof payload.capture.defaultScope !== 'string' ||
+        !VALID_CAPTURE_SCOPES.has(payload.capture.defaultScope))
+    ) {
+      throw new Error('Invalid capture.defaultScope value');
+    }
+  }
+
+  if ('restore' in payload && payload.restore !== undefined) {
+    if (!isPlainObject(payload.restore)) {
+      throw new Error('Invalid restore settings');
+    }
+    assertOptionalBoolean(payload.restore, 'lazyLoad');
+    assertOptionalBoolean(payload.restore, 'restoreTabGroups');
+  }
+
+  if ('ai' in payload && payload.ai !== undefined) {
+    if (!isPlainObject(payload.ai)) {
+      throw new Error('Invalid ai settings');
+    }
+    if (
+      'provider' in payload.ai &&
+      payload.ai.provider !== undefined &&
+      (typeof payload.ai.provider !== 'string' || !VALID_AI_PROVIDERS.has(payload.ai.provider))
+    ) {
+      throw new Error('Invalid ai.provider value');
+    }
+    assertOptionalBoolean(payload.ai, 'autoEnrich');
+    if ('localEndpoint' in payload.ai && payload.ai.localEndpoint !== undefined) {
+      if (!isPlainObject(payload.ai.localEndpoint)) {
+        throw new Error('Invalid ai.localEndpoint settings');
+      }
+      assertOptionalString(payload.ai.localEndpoint, 'baseUrl');
+      assertOptionalString(payload.ai.localEndpoint, 'model');
+      assertOptionalString(payload.ai.localEndpoint, 'apiKey');
+    }
+  }
+
+  if ('snapshots' in payload && payload.snapshots !== undefined) {
+    if (!isPlainObject(payload.snapshots)) {
+      throw new Error('Invalid snapshots settings');
+    }
+    assertOptionalBoolean(payload.snapshots, 'enabled');
+    assertOptionalPositiveNumber(payload.snapshots, 'intervalMinutes');
+    assertOptionalPositiveNumber(payload.snapshots, 'maxSnapshots');
+  }
+
+  if ('privacy' in payload && payload.privacy !== undefined) {
+    if (!isPlainObject(payload.privacy)) {
+      throw new Error('Invalid privacy settings');
+    }
+    assertOptionalBoolean(payload.privacy, 'saveIncognito');
+    if ('excludeUrls' in payload.privacy && payload.privacy.excludeUrls !== undefined) {
+      if (
+        !Array.isArray(payload.privacy.excludeUrls) ||
+        !payload.privacy.excludeUrls.every((u) => typeof u === 'string')
+      ) {
+        throw new Error('Invalid privacy.excludeUrls value');
+      }
+    }
+  }
+
+  return payload as DeepPartial<BTMSSettings>;
+}
 
 /**
  * Service for managing BTMS settings using chrome.storage.sync
@@ -8,7 +159,7 @@ import { SETTINGS_STORAGE_KEY } from '../lib/constants';
 export class SettingsService {
   private static instance: SettingsService;
 
-  private constructor() { }
+  private constructor() {}
 
   static getInstance(): SettingsService {
     if (!SettingsService.instance) {
@@ -18,37 +169,32 @@ export class SettingsService {
   }
 
   /**
-   * Get all settings with deep merge with defaults
+   * Get all settings deep-merged with cloned defaults
    */
   async getSettings(): Promise<BTMSSettings> {
     try {
       const result = await chrome.storage.sync.get(SETTINGS_STORAGE_KEY);
-      const storedSettings = result[SETTINGS_STORAGE_KEY] || {};
+      const storedSettings = result[SETTINGS_STORAGE_KEY];
 
-      // Deep merge with defaults to handle new/nested settings
-      const mergedSettings = this.deepMerge(DEFAULT_SETTINGS, storedSettings);
-
-      console.log('📋 Loaded settings:', mergedSettings);
-      return mergedSettings;
+      return this.deepMerge(cloneDefaults(), storedSettings);
     } catch (error) {
       console.error('❌ Failed to load settings:', error);
-      return DEFAULT_SETTINGS;
+      return cloneDefaults();
     }
   }
 
   /**
-   * Update settings (partial update supported)
+   * Update settings (deep partial update supported)
    */
-  async updateSettings(updates: Partial<BTMSSettings>): Promise<BTMSSettings> {
+  async updateSettings(updates: DeepPartial<BTMSSettings>): Promise<BTMSSettings> {
     try {
       const currentSettings = await this.getSettings();
       const newSettings = this.deepMerge(currentSettings, updates);
 
       await chrome.storage.sync.set({
-        [SETTINGS_STORAGE_KEY]: newSettings
+        [SETTINGS_STORAGE_KEY]: newSettings,
       });
 
-      console.log('💾 Updated settings:', newSettings);
       return newSettings;
     } catch (error) {
       console.error('❌ Failed to update settings:', error);
@@ -57,16 +203,16 @@ export class SettingsService {
   }
 
   /**
-   * Reset all settings to defaults
+   * Reset all settings to cloned defaults
    */
   async resetSettings(): Promise<BTMSSettings> {
     try {
+      const defaults = cloneDefaults();
       await chrome.storage.sync.set({
-        [SETTINGS_STORAGE_KEY]: DEFAULT_SETTINGS
+        [SETTINGS_STORAGE_KEY]: defaults,
       });
 
-      console.log('🔄 Reset settings to defaults');
-      return DEFAULT_SETTINGS;
+      return cloneDefaults();
     } catch (error) {
       console.error('❌ Failed to reset settings:', error);
       throw error;
@@ -82,12 +228,13 @@ export class SettingsService {
   }
 
   /**
-   * Import settings from JSON
+   * Import settings from JSON with strict validation
    */
   async importSettings(jsonString: string): Promise<BTMSSettings> {
     try {
-      const importedSettings = JSON.parse(jsonString);
-      return this.updateSettings(importedSettings);
+      const parsed: unknown = JSON.parse(jsonString);
+      const validated = validateImportedPayload(parsed);
+      return await this.updateSettings(validated);
     } catch (error) {
       console.error('❌ Failed to import settings:', error);
       throw new Error('Invalid settings file format');
@@ -95,45 +242,67 @@ export class SettingsService {
   }
 
   /**
-   * Listen for settings changes
+   * Listen for settings changes in chrome.storage.sync.
+   * Returns an unsubscribe function to remove the listener.
    */
-  onSettingsChanged(callback: (settings: BTMSSettings) => void): void {
-    chrome.storage.onChanged.addListener((changes: { [key: string]: chrome.storage.StorageChange }, namespace: string) => {
-      if (namespace === 'sync' && changes[SETTINGS_STORAGE_KEY]) {
-        const newSettings = changes[SETTINGS_STORAGE_KEY].newValue as BTMSSettings | undefined;
-        if (newSettings) {
-          console.log('🔄 Settings changed:', newSettings);
-          callback(newSettings);
-        }
+  onSettingsChanged(callback: (settings: BTMSSettings) => void): () => void {
+    const listener = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      namespace: string
+    ) => {
+      if (namespace === 'sync' && SETTINGS_STORAGE_KEY in changes) {
+        const newValue = changes[SETTINGS_STORAGE_KEY].newValue;
+        const merged = this.deepMerge(cloneDefaults(), newValue);
+        callback(merged);
       }
-    });
+    };
+
+    chrome.storage.onChanged.addListener(listener);
+
+    return () => {
+      chrome.storage.onChanged.removeListener(listener);
+    };
   }
 
-  // Private helper: deep merge objects
-  private deepMerge<T extends object>(target: T, source: Partial<T>): T {
-    const result = { ...target };
+  /**
+   * Safe schema-bounded deep merge that rejects prototype pollution keys
+   * and drops unknown keys outside the target schema.
+   */
+  private deepMerge<T extends object>(target: T, source: unknown): T {
+    const result = structuredClone(target) as Record<string, unknown>;
 
-    for (const key in source) {
-      if (source.hasOwnProperty(key)) {
-        const sourceValue = source[key];
-        const targetValue = result[key];
+    if (!isPlainObject(source)) {
+      return result as T;
+    }
 
-        if (
-          sourceValue !== null &&
-          typeof sourceValue === 'object' &&
-          !Array.isArray(sourceValue) &&
-          targetValue !== null &&
-          typeof targetValue === 'object' &&
-          !Array.isArray(targetValue)
-        ) {
-          // Recursively merge nested objects
-          (result as any)[key] = this.deepMerge(targetValue as object, sourceValue as object);
-        } else if (sourceValue !== undefined) {
-          (result as any)[key] = sourceValue;
-        }
+    for (const key of Object.keys(source)) {
+      if (DANGEROUS_KEYS.has(key)) {
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(result, key)) {
+        continue;
+      }
+
+      const sourceValue = source[key];
+      const targetValue = result[key];
+
+      if (sourceValue === undefined) {
+        continue;
+      }
+
+      if (isPlainObject(targetValue) && isPlainObject(sourceValue)) {
+        result[key] = this.deepMerge(targetValue, sourceValue);
+      } else if (Array.isArray(targetValue) && Array.isArray(sourceValue)) {
+        result[key] = structuredClone(sourceValue);
+      } else if (
+        !isPlainObject(targetValue) &&
+        !Array.isArray(targetValue) &&
+        typeof sourceValue === typeof targetValue
+      ) {
+        result[key] = sourceValue;
       }
     }
 
-    return result;
+    return result as T;
   }
 }
