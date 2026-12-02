@@ -1,10 +1,15 @@
 import type { SessionTab, SessionWindow } from '../../types/session';
 
-export interface CaptureAllWindowsOptions {
+export type CaptureScope = 'current' | 'all';
+
+export interface CaptureWindowsOptions {
+  scope?: CaptureScope;
   excludeIncognito?: boolean;
   excludeUrls?: string[];
   includeGroups?: boolean;
 }
+
+export type CaptureAllWindowsOptions = CaptureWindowsOptions;
 
 export interface CapturedSession {
   windows: SessionWindow[];
@@ -12,50 +17,77 @@ export interface CapturedSession {
   windowCount: number;
 }
 
+const VALID_WINDOW_STATES = new Set(['normal', 'minimized', 'maximized', 'fullscreen']);
+
 /**
- * Capture all windows with their tabs - unified function for session creation
- * This is the single source of truth for capturing browser state.
- * Used by both useSessionMutations hook and background auto-save.
+ * Compile a wildcard URL exclusion pattern into a safe RegExp.
+ * Escapes all regex metacharacters except `*` (which maps to `.*`).
+ * Returns null for empty or whitespace-only patterns.
  */
-export async function captureAllWindows(options: CaptureAllWindowsOptions = {}): Promise<CapturedSession> {
+export function compileExcludePattern(pattern: string): RegExp | null {
+  const trimmed = pattern.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const escaped = trimmed
+    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*');
+  return new RegExp(escaped);
+}
+
+/**
+ * Capture open browser windows and their tabs.
+ * Defaults to `scope: 'current'` (single current normal window).
+ */
+export async function captureWindows(
+  options: CaptureWindowsOptions = {}
+): Promise<CapturedSession> {
   const {
+    scope = 'current',
     excludeIncognito = true,
     excludeUrls = [],
     includeGroups = true,
   } = options;
 
-  console.log('🔍 Capturing all windows and tabs...');
-
   try {
-    // Get all normal windows with their tabs
-    const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+    let windows: chrome.windows.Window[];
+    if (scope === 'current') {
+      const currentWindow = await chrome.windows.getCurrent({
+        populate: true,
+        windowTypes: ['normal'],
+      });
+      windows = currentWindow ? [currentWindow] : [];
+    } else {
+      windows = await chrome.windows.getAll({
+        populate: true,
+        windowTypes: ['normal'],
+      });
+    }
 
-    const sessionWindows: import('../../types/session').SessionWindow[] = [];
+    const compiledExcludes = excludeUrls
+      .map(compileExcludePattern)
+      .filter((re): re is RegExp => re !== null);
+
+    const tabGroupIdNone = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
+    const groupCache = new Map<number, { color?: string; title?: string } | null>();
+
+    const sessionWindows: SessionWindow[] = [];
     let totalTabCount = 0;
 
-    for (const window of windows) {
-      // Skip incognito windows if excluded
-      if (excludeIncognito && window.incognito) {
+    for (const win of windows) {
+      if (excludeIncognito && win.incognito) {
         continue;
       }
 
-      const tabs = window.tabs || [];
+      const tabs = win.tabs || [];
       const sessionTabs: SessionTab[] = [];
 
       for (const tab of tabs) {
-        // Skip tabs missing required properties
-        if (!tab.id || !tab.url || !tab.title) continue;
-
-        // Skip incognito tabs if excluding
+        if (tab.id === undefined || !tab.url || !tab.title) continue;
         if (excludeIncognito && tab.incognito) continue;
 
-        // Check URL exclusion patterns
-        if (excludeUrls.length > 0) {
-          const isExcluded = excludeUrls.some(pattern => {
-            const regex = new RegExp(pattern.replace(/\*/g, '.*'));
-            return regex.test(tab.url!);
-          });
-          if (isExcluded) continue;
+        if (compiledExcludes.length > 0 && compiledExcludes.some((re) => re.test(tab.url!))) {
+          continue;
         }
 
         const sessionTab: SessionTab = {
@@ -68,44 +100,66 @@ export async function captureAllWindows(options: CaptureAllWindowsOptions = {}):
           active: tab.active || false,
         };
 
-        // Add tab group information if requested
-        if (includeGroups && tab.groupId && tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
+        if (
+          includeGroups &&
+          typeof tab.groupId === 'number' &&
+          tab.groupId !== tabGroupIdNone &&
+          tab.groupId >= 0
+        ) {
           sessionTab.groupId = tab.groupId;
-          try {
-            const group = await chrome.tabGroups.get(tab.groupId);
-            sessionTab.groupColor = group.color;
-            sessionTab.groupTitle = group.title;
-          } catch {
-            // Tab group may have been removed, ignore error
+          let cachedGroup = groupCache.get(tab.groupId);
+          if (cachedGroup === undefined) {
+            try {
+              const group = await chrome.tabGroups.get(tab.groupId);
+              cachedGroup = { color: group.color, title: group.title };
+            } catch {
+              cachedGroup = null;
+            }
+            groupCache.set(tab.groupId, cachedGroup);
+          }
+          if (cachedGroup) {
+            sessionTab.groupColor = cachedGroup.color;
+            sessionTab.groupTitle = cachedGroup.title;
           }
         }
 
         sessionTabs.push(sessionTab);
       }
 
-      // Only include windows with at least one tab
       if (sessionTabs.length > 0) {
+        const state =
+          win.state && VALID_WINDOW_STATES.has(win.state)
+            ? (win.state as SessionWindow['state'])
+            : 'normal';
+
         sessionWindows.push({
-          id: window.id!,
-          focused: window.focused || false,
-          incognito: window.incognito || false,
-          state: (window.state as 'normal' | 'minimized' | 'maximized' | 'fullscreen') || 'normal',
+          id: win.id ?? 0,
+          focused: win.focused || false,
+          incognito: win.incognito || false,
+          state,
           tabs: sessionTabs,
         });
         totalTabCount += sessionTabs.length;
       }
     }
 
-    console.log(`✅ Captured ${totalTabCount} tabs across ${sessionWindows.length} windows`);
-
     return {
       windows: sessionWindows,
       tabCount: totalTabCount,
       windowCount: sessionWindows.length,
     };
-
   } catch (error) {
     console.error('❌ Failed to capture windows:', error);
     throw new Error(`Window capture failed: ${error}`);
   }
+}
+
+/**
+ * Capture all windows with their tabs (or a custom scope if overridden).
+ * Preserved for callers such as background Snapshot capture.
+ */
+export async function captureAllWindows(
+  options: CaptureAllWindowsOptions = {}
+): Promise<CapturedSession> {
+  return captureWindows({ scope: 'all', ...options });
 }

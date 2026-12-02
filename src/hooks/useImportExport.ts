@@ -1,27 +1,40 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ImportExportService } from '../services/ImportExportService';
 import { QUERY_KEYS } from '../lib/constants';
+import { downloadFile, generateExportFilename } from '../lib/download';
 
 // Write hooks
 export function useExportSessions() {
   return useMutation({
     mutationFn: () => ImportExportService.getInstance().exportSessions(),
     onSuccess: (jsonString) => {
-      // Create and download file
-      const blob = new Blob([jsonString], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `btms-sessions-${new Date().toISOString().split('T')[0]}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      console.log('✅ Sessions exported successfully');
+      downloadFile({
+        content: jsonString,
+        filename: `btms-sessions-${new Date().toISOString().split('T')[0]}.json`,
+        mimeType: 'application/json',
+      });
     },
     onError: (error: Error) => {
       console.error('❌ Failed to export sessions:', error);
+    },
+  });
+}
+
+export function useExportSingleSession() {
+  return useMutation({
+    mutationFn: async ({ sessionId, sessionName }: { sessionId: string; sessionName: string }) => {
+      const jsonString = await ImportExportService.getInstance().exportSingleSession(sessionId);
+      return { jsonString, sessionName };
+    },
+    onSuccess: ({ jsonString, sessionName }) => {
+      downloadFile({
+        content: jsonString,
+        filename: generateExportFilename(sessionName),
+        mimeType: 'application/json',
+      });
+    },
+    onError: (error: Error) => {
+      console.error('❌ Failed to export session:', error);
     },
   });
 }
@@ -34,9 +47,6 @@ export function useImportSessions() {
       ImportExportService.getInstance().importSessions(jsonString),
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
-
-      console.log(`✅ Import completed: ${result.imported} sessions imported`);
-
       return result;
     },
     onError: (error: Error) => {
