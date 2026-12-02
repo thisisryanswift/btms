@@ -1,6 +1,6 @@
 ---
 id: btm-1gho
-status: open
+status: closed
 deps: []
 links: []
 created: 2026-12-02T15:20:05Z
@@ -29,3 +29,9 @@ Remove all abandoned code, unused dependencies, stale transcripts/scripts, and f
 - [ ] `npm run build` succeeds and `.output/chrome-mv3/` does NOT contain `popup.html`, includes extension icons, and has valid MV3 permissions.
 - [ ] None of the deleted files/deps remain in the repo.
 
+
+## Notes
+
+**2026-12-02T15:32:08Z**
+
+Verified 96800dc: npm run typecheck (0 errors), npm run test:run (12/12 passed), npm run build (no popup.html, icons 16/32/48/128 bundled, valid MV3 manifest permissions).
