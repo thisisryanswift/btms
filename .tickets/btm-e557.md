@@ -1,6 +1,6 @@
 ---
 id: btm-e557
-status: open
+status: closed
 deps: [btm-5w8u, btm-675r, btm-oezu]
 links: []
 created: 2026-12-02T15:20:09Z
@@ -36,3 +36,9 @@ Replace the cramped Popup-in-SidePanel + nested modal flow with a purpose-built 
 - [ ] New Snapshots or edits made in the Manager appear immediately via `chrome.storage.onChanged`.
 - [ ] `npm run typecheck`, `npm run test:run`, and `npm run build` pass.
 
+
+## Notes
+
+**2026-12-02T16:16:21Z**
+
+Verified 1ef927f: npm run typecheck (0 errors), npm run test:run (16 files, 128/128 passed), npm run build (clean MV3 build).
