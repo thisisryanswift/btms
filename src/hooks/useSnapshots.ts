@@ -3,6 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Snapshot } from '../types/session';
 import { clearSnapshots, deleteSnapshot, getSnapshots } from '../lib/storage';
 import { QUERY_KEYS, SNAPSHOTS_STORAGE_KEY } from '../lib/constants';
+import {
+  promoteSnapshotToSession,
+  restoreSnapshotById,
+  type PromoteSnapshotOptions,
+} from '../services/recovery/snapshots';
+import type { RestoreSessionOptions } from '../services/sessions/restore';
 
 async function getAllSnapshotsFromStorage(): Promise<Snapshot[]> {
   try {
@@ -61,6 +67,45 @@ export function useClearSnapshots() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.snapshots });
+    },
+  });
+}
+
+export type PromoteSnapshotVariables =
+  | string
+  | { id: string; options?: PromoteSnapshotOptions };
+
+export function usePromoteSnapshotToSession() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (variables: PromoteSnapshotVariables) => {
+      const id = typeof variables === 'string' ? variables : variables.id;
+      const options = typeof variables === 'string' ? undefined : variables.options;
+      return await promoteSnapshotToSession(id, options);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
+    },
+    onError: (error) => {
+      console.error('❌ Failed to promote snapshot to session:', error);
+    },
+  });
+}
+
+export type RestoreSnapshotVariables =
+  | string
+  | { id: string; options?: RestoreSessionOptions };
+
+export function useRestoreSnapshot() {
+  return useMutation({
+    mutationFn: async (variables: RestoreSnapshotVariables) => {
+      const id = typeof variables === 'string' ? variables : variables.id;
+      const options = typeof variables === 'string' ? undefined : variables.options;
+      return await restoreSnapshotById(id, options);
+    },
+    onError: (error) => {
+      console.error('❌ Failed to restore snapshot:', error);
     },
   });
 }
