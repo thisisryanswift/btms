@@ -180,11 +180,6 @@ export const SessionItem = memo(({
                         <span>{formattedDate}</span>
                         <span>{session.tabCount} tabs</span>
                         <span>{session.windowCount} windows</span>
-                        {session.isAutoSave && (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                                Auto-saved
-                            </span>
-                        )}
                     </div>
 
                     {/* Tags - memoized */}

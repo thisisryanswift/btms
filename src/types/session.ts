@@ -1,26 +1,4 @@
-interface Session {
-  id: string;
-  name: string;
-  summary?: string;
-  createdAt: number;
-  updatedAt: number;
-  tags: string[];
-  windows: SessionWindow[];
-  tabCount: number;
-  windowCount: number;
-  isAutoSave: boolean;
-  source: 'manual' | 'auto' | 'import';
-}
-
-interface SessionWindow {
-  id: number;
-  focused: boolean;
-  incognito: boolean;
-  state: 'normal' | 'minimized' | 'maximized' | 'fullscreen';
-  tabs: SessionTab[];
-}
-
-interface SessionTab {
+export interface SessionTab {
   id: number;
   index: number;
   url: string;
@@ -33,4 +11,49 @@ interface SessionTab {
   groupTitle?: string;
 }
 
-export type { Session, SessionWindow, SessionTab };
+export interface SessionWindow {
+  id: number;
+  focused: boolean;
+  incognito: boolean;
+  state: 'normal' | 'minimized' | 'maximized' | 'fullscreen';
+  tabs: SessionTab[];
+}
+
+/**
+ * Intentional, user-saved Session (sync-ready under `sessions` key).
+ */
+export interface Session {
+  id: string;
+  name: string;
+  summary?: string;
+  tags: string[];
+  windows: SessionWindow[];
+  tabCount: number;
+  windowCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SnapshotTrigger = 'periodic' | 'window_close' | 'startup';
+
+/**
+ * Automatic, machine-local recovery Snapshot (stored under `snapshots` key).
+ */
+export interface Snapshot {
+  id: string;
+  trigger: SnapshotTrigger;
+  createdAt: number;
+  windows: SessionWindow[];
+  tabCount: number;
+  windowCount: number;
+}
+
+/**
+ * Continuously updated, debounced browser Live State (stored under `live_state` key).
+ */
+export interface LiveState {
+  windows: SessionWindow[];
+  tabCount: number;
+  windowCount: number;
+  updatedAt: number;
+}

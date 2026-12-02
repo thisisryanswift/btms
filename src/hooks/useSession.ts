@@ -1,13 +1,12 @@
-import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '../types/session';
 import { getSessions } from '../lib/storage';
+import { QUERY_KEYS, SESSIONS_STORAGE_KEY } from '../lib/constants';
 
-// Query keys for React Query
-export const QUERY_KEYS = {
-  sessions: ['sessions'] as const,
-} as const;
+// Re-export centralized query keys for convenience
+export { QUERY_KEYS };
 
-// Use centralized storage utility
 async function getAllSessionsFromStorage(): Promise<Session[]> {
   try {
     return await getSessions();
@@ -28,8 +27,30 @@ async function getStatsFromStorage(): Promise<{ count: number; totalTabs: number
   }
 }
 
+function useSessionsStorageSync(): void {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const listener = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      areaName: string
+    ) => {
+      if (areaName === 'local' && SESSIONS_STORAGE_KEY in changes) {
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
+      }
+    };
+
+    chrome.storage.onChanged.addListener(listener);
+    return () => {
+      chrome.storage.onChanged.removeListener(listener);
+    };
+  }, [queryClient]);
+}
+
 // Read Hooks
 export function useSessions() {
+  useSessionsStorageSync();
+
   return useQuery({
     queryKey: QUERY_KEYS.sessions,
     queryFn: getAllSessionsFromStorage,
@@ -39,8 +60,10 @@ export function useSessions() {
 
 // Session Stats
 export function useSessionStats() {
+  useSessionsStorageSync();
+
   return useQuery({
-    queryKey: ['sessions', 'stats'],
+    queryKey: QUERY_KEYS.sessionStats,
     queryFn: getStatsFromStorage,
     staleTime: 1 * 60 * 1000, // 1 minute
   });

@@ -16,6 +16,13 @@ export function generateSessionId(): string {
 }
 
 /**
+ * Generate a unique Snapshot ID
+ */
+export function generateSnapshotId(): string {
+  return `snapshot_${generateSessionId()}`;
+}
+
+/**
  * Generate a prefixed session ID for different session sources
  * @param source - The source type: 'manual', 'auto', or 'import'
  */

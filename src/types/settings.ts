@@ -1,45 +1,50 @@
 /**
  * Settings interface for BTMS preferences
- * Uses nested structure for organized settings
+ * Uses nested structure for organized, wired-only settings
  */
 export interface BTMSSettings {
   appearance: {
     theme: 'light' | 'dark' | 'system';
-    language: string;
+  };
+
+  capture: {
+    defaultScope: 'current' | 'all';
+  };
+
+  restore: {
+    lazyLoad: boolean;
+    restoreTabGroups: boolean;
   };
 
   ai: {
-    autoNaming: boolean;
-    summaries: boolean;
-    tags: boolean;
-    provider: 'chrome' | 'openai' | 'fallback';
+    provider: 'chrome' | 'local' | 'fallback';
+    autoEnrich: boolean;
+    localEndpoint: {
+      baseUrl: string;
+      model: string;
+      apiKey: string;
+    };
   };
 
-  autoSave: {
+  snapshots: {
     enabled: boolean;
     intervalMinutes: number;
-    maxSessions: number;
-    saveOnStartup: boolean;
-  };
-
-  session: {
-    retentionDays: number;
-    cleanupEnabled: boolean;
-    lazyLoadTabs: boolean;
-  };
-
-  ui: {
-    showTabCount: boolean;
-    showWindowCount: boolean;
-    compactView: boolean;
+    maxSnapshots: number;
   };
 
   privacy: {
-    saveIncognito: boolean;
-    trackStats: boolean;
     excludeUrls: string[];
+    saveIncognito: boolean;
   };
 }
+
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends Array<infer U>
+    ? Array<U>
+    : T[K] extends object
+      ? DeepPartial<T[K]>
+      : T[K];
+};
 
 /**
  * Default settings for BTMS
@@ -47,33 +52,30 @@ export interface BTMSSettings {
 export const DEFAULT_SETTINGS: BTMSSettings = {
   appearance: {
     theme: 'system',
-    language: 'en',
+  },
+  capture: {
+    defaultScope: 'current',
+  },
+  restore: {
+    lazyLoad: true,
+    restoreTabGroups: true,
   },
   ai: {
-    autoNaming: true,
-    summaries: true,
-    tags: true,
     provider: 'chrome',
+    autoEnrich: true,
+    localEndpoint: {
+      baseUrl: 'http://localhost:11434/v1',
+      model: '',
+      apiKey: '',
+    },
   },
-  autoSave: {
-    enabled: false,
-    intervalMinutes: 30,
-    maxSessions: 10,
-    saveOnStartup: true,
-  },
-  session: {
-    retentionDays: 30,
-    cleanupEnabled: true,
-    lazyLoadTabs: false,
-  },
-  ui: {
-    showTabCount: true,
-    showWindowCount: true,
-    compactView: false,
+  snapshots: {
+    enabled: true,
+    intervalMinutes: 15,
+    maxSnapshots: 20,
   },
   privacy: {
-    saveIncognito: false,
-    trackStats: true,
     excludeUrls: [],
+    saveIncognito: false,
   },
 };

@@ -26,8 +26,7 @@ export function SessionList({ sessions, isOpen, onClose, isLoading }: SessionLis
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
 
-  // New filter states
-  const [filterByAutoSave, setFilterByAutoSave] = useState<boolean | null>(null);
+  // Filter states
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
 
   // Edit modal state
@@ -87,18 +86,13 @@ export function SessionList({ sessions, isOpen, onClose, isLoading }: SessionLis
       );
     }
 
-    // Filter by auto-save status
-    if (filterByAutoSave !== null) {
-      result = result.filter(s => !!s.isAutoSave === filterByAutoSave);
-    }
-
     // Filter by selected tags
     if (selectedTags.length > 0) {
       result = result.filter(s => selectedTags.every(t => s.tags.includes(t)));
     }
 
     return result;
-  }, [sessions, debouncedSearchQuery, filterByAutoSave, selectedTags]);
+  }, [sessions, debouncedSearchQuery, selectedTags]);
 
   // Memoize session handlers to prevent recreating functions
   const handleToggleExpanded = useCallback((sessionId: string) => {
@@ -227,8 +221,6 @@ export function SessionList({ sessions, isOpen, onClose, isLoading }: SessionLis
               placeholder="Search sessions by name, tags, or content..."
             />
             <FilterControls
-              filterByAutoSave={filterByAutoSave}
-              onFilterAutoSaveChange={setFilterByAutoSave}
               availableTags={availableTags}
               selectedTags={selectedTags}
               onToggleTag={handleToggleTag}
