@@ -1,23 +1,51 @@
 import type {
   LanguageModelSession,
   LanguageModelCreateOptions,
-  LanguageModelAvailability
+  LanguageModelAvailability,
 } from '../../types/chrome-ai';
 import type { SessionTab } from '../../types/session';
+import {
+  buildSessionNamePrompt,
+  buildSessionSummaryPrompt,
+  buildSessionTagsPrompt,
+  cleanSessionName,
+  cleanSessionSummary,
+  cleanSessionTags,
+  extractRelevantTabInfo,
+} from './prompts';
+
+interface CacheEntry<T> {
+  data: T;
+  timestamp: number;
+}
+
+const DEFAULT_CREATE_OPTIONS: LanguageModelCreateOptions = {
+  expectedInputLanguages: ['en'],
+  expectedOutputLanguages: ['en'],
+  temperature: 0.3,
+  topK: 2,
+};
 
 /**
- * Service for Chrome Built-in AI (Gemini Nano) operations
- * Provides session naming, summarization, and other AI features
+ * Service for Chrome Built-in AI (Gemini Nano) operations.
+ * Uses stateless per-request sessions (cloned from a clean base session or created fresh and destroyed)
+ * so unrelated prompts never bleed context or overflow quota.
  */
 export class ChromeAIService {
   private static instance: ChromeAIService;
   private model: LanguageModelSession | null = null;
   private isInitialized = false;
-  private sessionCache = new Map<string, any>();
+  private initializationPromise: Promise<{
+    success: boolean;
+    model?: LanguageModelSession;
+    error?: string;
+  }> | null = null;
+  private createOptions: LanguageModelCreateOptions = DEFAULT_CREATE_OPTIONS;
+  private sessionCache = new Map<string, CacheEntry<unknown>>();
   private cacheMaxSize = 50;
   private cacheTTL = 5 * 60 * 1000; // 5 minutes
 
-  private constructor() { }
+  private constructor() {}
 
   static getInstance(): ChromeAIService {
     if (!ChromeAIService.instance) {
@@ -35,47 +63,39 @@ export class ChromeAIService {
     apiExists: boolean;
     reason?: string;
   }> {
-    console.log('🔍 Checking Chrome AI availability...');
-
-    // Check if LanguageModel global exists
     if (typeof LanguageModel === 'undefined') {
-      console.warn('❌ LanguageModel API not found (not in Chrome or wrong version)');
       return {
         available: false,
         status: 'no',
         apiExists: false,
-        reason: 'LanguageModel API not available. Make sure Chrome AI is enabled in chrome://flags/'
+        reason:
+          'LanguageModel API not available. Make sure Chrome AI is enabled in chrome://flags/',
       };
     }
 
-    console.log('✅ LanguageModel API found');
-
     try {
       const status = await LanguageModel.availability();
-      console.log('📊 Chrome AI availability status:', status);
-
       const isAvailable = status === 'available' || status === 'readily';
 
       return {
         available: isAvailable,
         status,
         apiExists: true,
-        reason: isAvailable ? 'Chrome AI is ready to use' : `AI status: ${status}`
+        reason: isAvailable ? 'Chrome AI is ready to use' : `AI status: ${status}`,
       };
-
     } catch (error) {
       console.error('❌ Error checking Chrome AI availability:', error);
       return {
         available: false,
         status: 'no',
         apiExists: true,
-        reason: `Error checking availability: ${error}`
+        reason: `Error checking availability: ${error}`,
       };
     }
   }
 
   /**
-   * Initialize the AI model
+   * Initialize the base AI model with a concurrency guard
    */
   async initialize(options?: LanguageModelCreateOptions): Promise<{
     success: boolean;
@@ -83,48 +103,77 @@ export class ChromeAIService {
     error?: string;
   }> {
     if (this.isInitialized && this.model) {
-      console.log('✅ Chrome AI already initialized');
       return { success: true, model: this.model };
     }
 
-    console.log('🚀 Initializing Chrome AI model...');
+    if (this.initializationPromise) {
+      return this.initializationPromise;
+    }
 
+    this.initializationPromise = this.performInitialize(options);
+    try {
+      return await this.initializationPromise;
+    } finally {
+      this.initializationPromise = null;
+    }
+  }
+
+  private async performInitialize(options?: LanguageModelCreateOptions): Promise<{
+    success: boolean;
+    model?: LanguageModelSession;
+    error?: string;
+  }> {
     const availability = await this.checkAvailability();
     if (!availability.available) {
       return {
         success: false,
-        error: availability.reason || 'Chrome AI not available'
+        error: availability.reason || 'Chrome AI not available',
       };
     }
 
     try {
-      const defaultOptions: LanguageModelCreateOptions = {
-        expectedInputLanguages: ['en'],
-        expectedOutputLanguages: ['en'],
-        temperature: 0.3, // Lower temperature for more consistent naming
-        topK: 2, // Fewer choices for more focused responses
+      const mergedOptions: LanguageModelCreateOptions = {
+        ...DEFAULT_CREATE_OPTIONS,
+        ...options,
       };
+      this.createOptions = mergedOptions;
 
-      const model = await LanguageModel.create({ ...defaultOptions, ...options });
-
+      const model = await LanguageModel.create(mergedOptions);
       this.model = model;
       this.isInitialized = true;
 
-      console.log('✅ Chrome AI model initialized successfully');
-      console.log('📋 Model config:', {
-        temperature: model.temperature,
-        topK: model.topK,
-        inputQuota: model.inputQuota,
-      });
-
       return { success: true, model };
-
     } catch (error) {
       console.error('❌ Failed to initialize Chrome AI model:', error);
       return {
         success: false,
-        error: `Model initialization failed: ${error}`
+        error: `Model initialization failed: ${error}`,
       };
+    }
+  }
+
+  /**
+   * Execute a single prompt in an isolated session (cloned from base or freshly created)
+   * and always destroy it afterward to prevent multi-turn context accumulation.
+   */
+  private async executeIsolatedPrompt(prompt: string): Promise<string> {
+    if (!this.model) {
+      const initResult = await this.initialize();
+      if (!initResult.success || !initResult.model) {
+        throw new Error(initResult.error || 'Failed to initialize AI model');
+      }
+    }
+
+    const baseSession = this.model!;
+    const isolatedSession =
+      typeof baseSession.clone === 'function'
+        ? await baseSession.clone()
+        : await LanguageModel.create(this.createOptions);
+
+    try {
+      return await isolatedSession.prompt(prompt);
+    } finally {
+      isolatedSession.destroy();
     }
   }
 
@@ -136,51 +185,44 @@ export class ChromeAIService {
     name?: string;
     error?: string;
   }> {
-    console.log('🏷️ Generating session name from', tabs.length, 'tabs');
+    const tabInfo = extractRelevantTabInfo(tabs, 10);
+    if (tabInfo.length === 0) {
+      return {
+        success: false,
+        error: 'No relevant tabs to analyze',
+      };
+    }
 
-    if (!this.model) {
-      const initResult = await this.initialize();
-      if (!initResult.success || !initResult.model) {
-        return {
-          success: false,
-          error: initResult.error || 'Failed to initialize AI model'
-        };
-      }
-      this.model = initResult.model;
+    const cacheKey = this.generateCacheKey('sessionName', tabInfo);
+    const cachedResult = this.getCachedResult<{
+      success: boolean;
+      name?: string;
+      error?: string;
+    }>(cacheKey);
+    if (cachedResult) {
+      return cachedResult;
     }
 
     try {
-      // Extract key information from tabs
-      const tabInfo = tabs
-        .filter(tab => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://'))
-        .slice(0, 10) // Limit to 10 most relevant tabs
-        .map(tab => ({
-          title: tab.title,
-          url: this.extractDomain(tab.url),
-        }));
+      const prompt = buildSessionNamePrompt(tabInfo);
+      const response = await this.executeIsolatedPrompt(prompt);
+      const name = cleanSessionName(response);
 
-      if (tabInfo.length === 0) {
+      if (!name) {
         return {
           success: false,
-          error: 'No relevant tabs to analyze'
+          error: 'Empty or invalid AI response for session name',
         };
       }
 
-      const prompt = this.buildSessionNamePrompt(tabInfo);
-      console.log('📝 Sending prompt to AI:', prompt);
-
-      const response = await this.model.prompt(prompt);
-      const name = this.cleanSessionName(response);
-
-      console.log('✅ Generated session name:', name);
-
-      return { success: true, name };
-
+      const result = { success: true, name };
+      this.setCachedResult(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('❌ Failed to generate session name:', error);
       return {
         success: false,
-        error: `Name generation failed: ${error}`
+        error: `Name generation failed: ${error}`,
       };
     }
   }
@@ -193,59 +235,44 @@ export class ChromeAIService {
     summary?: string;
     error?: string;
   }> {
-    console.log('📄 Generating session summary from', tabs.length, 'tabs');
+    const tabData = extractRelevantTabInfo(tabs, 20);
+    if (tabData.length === 0) {
+      return {
+        success: false,
+        error: 'No relevant tabs to analyze',
+      };
+    }
 
-    if (!this.model) {
-      const initResult = await this.initialize();
-      if (!initResult.success || !initResult.model) {
-        return {
-          success: false,
-          error: initResult.error || 'Failed to initialize AI model'
-        };
-      }
-      this.model = initResult.model;
+    const cacheKey = this.generateCacheKey('sessionSummary', tabData);
+    const cachedResult = this.getCachedResult<{
+      success: boolean;
+      summary?: string;
+      error?: string;
+    }>(cacheKey);
+    if (cachedResult) {
+      return cachedResult;
     }
 
     try {
-      const tabData = tabs
-        .filter(tab => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://'))
-        .slice(0, 20)
-        .map(tab => ({
-          title: tab.title,
-          url: this.extractDomain(tab.url),
-        }));
+      const prompt = buildSessionSummaryPrompt(tabData);
+      const response = await this.executeIsolatedPrompt(prompt);
+      const summary = cleanSessionSummary(response);
 
-      if (tabData.length === 0) {
+      if (!summary) {
         return {
           success: false,
-          error: 'No relevant tabs to analyze'
+          error: 'Empty or invalid AI response for session summary',
         };
       }
 
-      // Check cache first
-      const cacheKey = this.generateCacheKey('sessionSummary', tabData);
-      const cachedResult = this.getCachedResult<{ success: boolean; summary?: string; error?: string }>(cacheKey);
-
-      if (cachedResult) {
-        return cachedResult;
-      }
-
-      const prompt = this.buildSessionSummaryPrompt(tabData);
-      const response = await this.model.prompt(prompt);
-      const summary = this.cleanSessionSummary(response);
-
       const result = { success: true, summary };
-
-      // Cache the result
       this.setCachedResult(cacheKey, result);
-
       return result;
-
     } catch (error) {
       console.error('❌ Failed to generate session summary:', error);
       return {
         success: false,
-        error: `Summary generation failed: ${error}`
+        error: `Summary generation failed: ${error}`,
       };
     }
   }
@@ -258,59 +285,44 @@ export class ChromeAIService {
     tags?: string[];
     error?: string;
   }> {
-    console.log('🏷️ Generating session tags from', tabs.length, 'tabs');
+    const tabData = extractRelevantTabInfo(tabs, 10);
+    if (tabData.length === 0) {
+      return {
+        success: false,
+        error: 'No relevant tabs to analyze',
+      };
+    }
 
-    if (!this.model) {
-      const initResult = await this.initialize();
-      if (!initResult.success || !initResult.model) {
-        return {
-          success: false,
-          error: initResult.error || 'Failed to initialize AI model'
-        };
-      }
-      this.model = initResult.model;
+    const cacheKey = this.generateCacheKey('sessionTags', tabData);
+    const cachedResult = this.getCachedResult<{
+      success: boolean;
+      tags?: string[];
+      error?: string;
+    }>(cacheKey);
+    if (cachedResult) {
+      return cachedResult;
     }
 
     try {
-      const tabData = tabs
-        .filter(tab => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://'))
-        .slice(0, 10)
-        .map(tab => ({
-          title: tab.title,
-          url: this.extractDomain(tab.url),
-        }));
+      const prompt = buildSessionTagsPrompt(tabData);
+      const response = await this.executeIsolatedPrompt(prompt);
+      const tags = cleanSessionTags(response);
 
-      if (tabData.length === 0) {
+      if (tags.length === 0) {
         return {
           success: false,
-          error: 'No relevant tabs to analyze'
+          error: 'Empty or invalid AI response for session tags',
         };
       }
 
-      // Check cache first
-      const cacheKey = this.generateCacheKey('sessionTags', tabData);
-      const cachedResult = this.getCachedResult<{ success: boolean; tags?: string[]; error?: string }>(cacheKey);
-
-      if (cachedResult) {
-        return cachedResult;
-      }
-
-      const prompt = this.buildSessionTagsPrompt(tabData);
-      const response = await this.model.prompt(prompt);
-      const tags = this.cleanSessionTags(response);
-
       const result = { success: true, tags };
-
-      // Cache the result
       this.setCachedResult(cacheKey, result);
-
       return result;
-
     } catch (error) {
       console.error('❌ Failed to generate session tags:', error);
       return {
         success: false,
-        error: `Tags generation failed: ${error}`
+        error: `Tags generation failed: ${error}`,
       };
     }
   }
@@ -334,68 +346,9 @@ export class ChromeAIService {
     if (this.model) {
       this.model.destroy();
       this.model = null;
-      this.isInitialized = false;
-      console.log('🧹 Chrome AI service cleaned up');
     }
-  }
-
-  // Private helper methods
-
-  /**
-   * Generate cache key from input data
-   */
-  private generateCacheKey(type: string, data: any): string {
-    const hash = this.simpleHash(JSON.stringify({ type, data }));
-    return `${type}_${hash}`;
-  }
-
-  /**
-   * Simple hash function for cache keys
-   */
-  private simpleHash(str: string): string {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      const char = str.charCodeAt(i);
-      hash = ((hash << 5) - hash) + char;
-      hash = hash & hash; // Convert to 32-bit integer
-    }
-    return Math.abs(hash).toString(36);
-  }
-
-  /**
-   * Get cached result if available and not expired
-   */
-  private getCachedResult<T>(key: string): T | null {
-    const cached = this.sessionCache.get(key);
-    if (!cached) return null;
-
-    const now = Date.now();
-    if (now - cached.timestamp > this.cacheTTL) {
-      this.sessionCache.delete(key);
-      return null;
-    }
-
-    console.log(`🎯 Cache hit for ${key}`);
-    return cached.data as T;
-  }
-
-  /**
-   * Store result in cache
-   */
-  private setCachedResult<T>(key: string, data: T): void {
-    // Clean old entries if cache is full
-    if (this.sessionCache.size >= this.cacheMaxSize) {
-      const oldestKey = this.sessionCache.keys().next().value;
-      if (oldestKey) {
-        this.sessionCache.delete(oldestKey);
-      }
-    }
-
-    this.sessionCache.set(key, {
-      data,
-      timestamp: Date.now()
-    });
-    console.log(`💾 Cached result for ${key} (cache size: ${this.sessionCache.size})`);
+    this.isInitialized = false;
+    this.initializationPromise = null;
   }
 
   /**
@@ -403,7 +356,6 @@ export class ChromeAIService {
    */
   clearCache(): void {
     this.sessionCache.clear();
-    console.log('🧹 Chrome AI cache cleared');
   }
 
   /**
@@ -413,88 +365,50 @@ export class ChromeAIService {
     return {
       size: this.sessionCache.size,
       maxSize: this.cacheMaxSize,
-      ttlMinutes: this.cacheTTL / (60 * 1000)
+      ttlMinutes: this.cacheTTL / (60 * 1000),
     };
   }
 
-  private extractDomain(url: string): string {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return url;
+  // Private cache helpers
+
+  private generateCacheKey(type: string, data: unknown): string {
+    const hash = this.simpleHash(JSON.stringify({ type, data }));
+    return `${type}_${hash}`;
+  }
+
+  private simpleHash(str: string): string {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+      const char = str.charCodeAt(i);
+      hash = (hash << 5) - hash + char;
+      hash = hash & hash;
     }
+    return Math.abs(hash).toString(36);
   }
 
-  private buildSessionNamePrompt(tabInfo: Array<{ title: string; url: string }>): string {
-    const tabsText = tabInfo.map((tab, i) =>
-      `${i + 1}. ${tab.title} (${tab.url})`
-    ).join('\n');
+  private getCachedResult<T>(key: string): T | null {
+    const cached = this.sessionCache.get(key);
+    if (!cached) return null;
 
-    return `Based on these browser tabs, suggest a concise, descriptive session name (max 60 characters):
+    if (Date.now() - cached.timestamp > this.cacheTTL) {
+      this.sessionCache.delete(key);
+      return null;
+    }
 
-${tabsText}
-
-Requirements:
-- Maximum 60 characters
-- Focus on the main theme or purpose
-- Be specific but not too detailed
-- Examples: "React Development Setup", "Research - Web3", "Shopping - Electronics"
-
-Respond with only the session name, nothing else.`;
+    return cached.data as T;
   }
 
-  private buildSessionSummaryPrompt(tabInfo: Array<{ title: string; url: string }>): string {
-    const tabsText = tabInfo.map((tab, i) =>
-      `${i + 1}. ${tab.title} (${tab.url})`
-    ).join('\n');
+  private setCachedResult<T>(key: string, data: T): void {
+    if (this.sessionCache.size >= this.cacheMaxSize) {
+      const oldestKey = this.sessionCache.keys().next().value;
+      if (oldestKey) {
+        this.sessionCache.delete(oldestKey);
+      }
+    }
 
-    return `Based on these browser tabs, provide a very brief one-line summary (max 100 characters):
-
-${tabsText}
-
-Requirements:
-- Maximum 100 characters
-- Capture the main activity or theme
-- Be descriptive but concise
-- Examples: "Setting up React development environment", "Comparing Web3 platforms"
-
-Respond with only the summary, nothing else.`;
-  }
-
-  private buildSessionTagsPrompt(tabInfo: Array<{ title: string; url: string }>): string {
-    const tabsText = tabInfo.map((tab, i) =>
-      `${i + 1}. ${tab.title} (${tab.url})`
-    ).join('\n');
-
-    return `Based on these browser tabs, suggest 3-5 relevant tags (lowercase, single words):
-
-${tabsText}
-
-Requirements:
-- 3-5 tags maximum
-- Single words, lowercase
-- Focus on technology, activity, or topic
-- Examples: development, shopping, research, tutorial, comparison
-
-Respond with tags separated by commas (e.g., development, react, tutorial)`;
-  }
-
-  private cleanSessionName(response: string): string {
-    const cleaned = response.trim().replace(/^["']|["']$/g, '');
-    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
-  }
-
-  private cleanSessionSummary(response: string): string {
-    const cleaned = response.trim().replace(/^["']|["']$/g, '');
-    return cleaned.length > 100 ? cleaned.substring(0, 100) : cleaned;
-  }
-
-  private cleanSessionTags(response: string): string[] {
-    const cleaned = response.trim().replace(/^["']|["']$/g, '');
-    return cleaned
-      .split(',')
-      .map(tag => tag.trim().toLowerCase().replace(/\s+/g, '-'))
-      .filter(tag => tag.length > 0 && tag.length <= 20)
-      .slice(0, 5);
+    this.sessionCache.set(key, {
+      data,
+      timestamp: Date.now(),
+    });
   }
 }

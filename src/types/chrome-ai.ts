@@ -12,6 +12,7 @@ export interface LanguageModelSession {
   onquotaoverflow: (() => void) | null;
   prompt(input: string): Promise<string>;
   promptStreaming(input: string): ReadableStream<string>;
+  clone?(): Promise<LanguageModelSession>;
   destroy(): void;
 }
 
