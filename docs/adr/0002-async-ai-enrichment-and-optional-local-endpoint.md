@@ -1,0 +1,3 @@
+# Async AI Enrichment and Optional Local Inference Endpoint
+
+Saving a Session must always be instant and never block on LLM latency or model availability. We save immediately with a fast deterministic fallback name, then run `AI Enrichment` (name, summary, tags) asynchronously via a provider chain: user-configured local OpenAI-compatible endpoint (Ollama, llama.cpp, LM Studio) or Chrome Built-in AI (Gemini Nano, zero-config default), falling back to rule-based heuristics. Local endpoint access uses `optional_host_permissions` rather than broad `host_permissions` so Chrome Built-in AI users do not face extra permission warnings.
