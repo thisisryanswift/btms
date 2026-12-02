@@ -1,228 +1,70 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { AIService } from '../services/ai/AIService'
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { AIService } from '../services/ai/AIService';
+import { DEFAULT_SETTINGS, type BTMSSettings } from '../types/settings';
+import type { SessionTab } from '../types/session';
 
-// Use vi.hoisted to define mocks that will be available when vi.mock runs
-const { mockChromeAI, mockFallbackAI } = vi.hoisted(() => ({
+const { mockChromeAI, mockLocalAI, mockFallbackAI, mockSettingsService } = vi.hoisted(() => ({
   mockChromeAI: {
     checkAvailability: vi.fn(),
     initialize: vi.fn(),
     generateSessionName: vi.fn(),
     generateSessionSummary: vi.fn(),
     generateSessionTags: vi.fn(),
+    destroy: vi.fn(),
+  },
+  mockLocalAI: {
+    checkAvailability: vi.fn(),
+    generateSessionName: vi.fn(),
+    generateSessionSummary: vi.fn(),
+    generateSessionTags: vi.fn(),
+    testConnection: vi.fn(),
   },
   mockFallbackAI: {
     generateSessionName: vi.fn(),
     generateSessionSummary: vi.fn(),
     generateSessionTags: vi.fn(),
   },
-}))
+  mockSettingsService: {
+    getSettings: vi.fn(),
+  },
+}));
 
-// Mock Chrome AI and Fallback services with factory functions
 vi.mock('../services/ai/ChromeAIService', () => ({
   ChromeAIService: {
-    getInstance: () => mockChromeAI
-  }
-}))
+    getInstance: () => mockChromeAI,
+  },
+}));
+
+vi.mock('../services/ai/OpenAICompatibleAIService', () => ({
+  OpenAICompatibleAIService: {
+    getInstance: () => mockLocalAI,
+  },
+}));
 
 vi.mock('../services/ai/FallbackAIService', () => ({
   FallbackAIService: {
-    getInstance: () => mockFallbackAI
-  }
-}))
+    getInstance: () => mockFallbackAI,
+  },
+}));
 
-describe('AIService', () => {
-  let aiService: AIService
+vi.mock('../services/SettingsService', () => ({
+  SettingsService: {
+    getInstance: () => mockSettingsService,
+  },
+}));
 
-  beforeEach(() => {
-    vi.clearAllMocks()
+function settingsWithProvider(provider: BTMSSettings['ai']['provider']): BTMSSettings {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.ai.provider = provider;
+  settings.ai.localEndpoint = {
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'llama3.2',
+    apiKey: '',
+  };
+  return settings;
+}
 
-    // Reset AIService singleton for fresh tests
-    AIService['instance'] = undefined as any
-
-    aiService = AIService.getInstance()
-  })
-
-
-  describe('getInstance', () => {
-    it('should return singleton instance', () => {
-      const instance1 = AIService.getInstance()
-      const instance2 = AIService.getInstance()
-      expect(instance1).toBe(instance2)
-    })
-  })
-
-  describe('initialize', () => {
-    it('should initialize with Chrome AI when available', async () => {
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-
-      const result = await aiService.initialize()
-
-      expect(result.success).toBe(true)
-      expect(result.aiType).toBe('chrome')
-      expect(mockChromeAI.checkAvailability).toHaveBeenCalled()
-      expect(mockChromeAI.initialize).toHaveBeenCalled()
-    })
-
-    it('should fallback to rule-based AI when Chrome AI unavailable', async () => {
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: false, reason: 'Not available' })
-
-      const result = await aiService.initialize()
-
-      expect(result.success).toBe(true)
-      expect(result.aiType).toBe('fallback')
-      expect(mockFallbackAI.generateSessionName).not.toHaveBeenCalled()
-    })
-
-    it('should fallback to rule-based AI when Chrome AI initialization fails', async () => {
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: false, error: 'Init failed' })
-
-      const result = await aiService.initialize()
-
-      expect(result.success).toBe(true)
-      expect(result.aiType).toBe('fallback')
-    })
-  })
-
-  describe('generateSessionName', () => {
-    it('should use Chrome AI when available', async () => {
-      const mockTabs = createMockTabs()
-      const expectedResponse = {
-        success: true,
-        name: 'Shopping Research Project',
-        aiType: 'chrome'
-      }
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-      mockChromeAI.generateSessionName.mockResolvedValue(expectedResponse)
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionName(mockTabs)
-
-      expect(result).toEqual(expectedResponse)
-      expect(mockChromeAI.generateSessionName).toHaveBeenCalledWith(mockTabs)
-    })
-
-    it('should use emergency fallback when Chrome AI fails to generate name', async () => {
-      const mockTabs = createMockTabs()
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-      mockChromeAI.generateSessionName.mockRejectedValue(new Error('Chrome AI failed'))
-      mockFallbackAI.generateSessionName.mockRejectedValue(new Error('Fallback also failed'))
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionName(mockTabs)
-
-      // AIService has emergency fallback that always returns success
-      expect(result.success).toBe(true)
-      expect(result.name).toBeDefined()
-      expect(result.aiType).toBe('fallback')
-    })
-
-    it('should use emergency fallback when both AIs fail', async () => {
-      const mockTabs = createMockTabs()
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: false })
-      mockFallbackAI.generateSessionName.mockRejectedValue(new Error('Fallback failed'))
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionName(mockTabs)
-
-      // AIService uses emergency fallback which always succeeds
-      expect(result.success).toBe(true)
-      expect(result.name).toBeDefined()
-    })
-  })
-
-  describe('generateSessionSummary', () => {
-    it('should generate summary using Chrome AI when available', async () => {
-      const mockTabs = createMockTabs()
-      const expectedResponse = {
-        success: true,
-        summary: 'Shopping for electronics and clothing',
-        aiType: 'chrome'
-      }
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-      mockChromeAI.generateSessionSummary.mockResolvedValue(expectedResponse)
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionSummary(mockTabs)
-
-      expect(result).toEqual(expectedResponse)
-      expect(mockChromeAI.generateSessionSummary).toHaveBeenCalledWith(mockTabs)
-    })
-
-    it('should use fallback AI when Chrome AI unavailable', async () => {
-      const mockTabs = createMockTabs()
-      const expectedResponse = {
-        success: true,
-        summary: 'Mixed shopping cart with tech and fashion items',
-        aiType: 'fallback'
-      }
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: false })
-      mockFallbackAI.generateSessionSummary.mockResolvedValue(expectedResponse)
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionSummary(mockTabs)
-
-      expect(result).toEqual(expectedResponse)
-      expect(mockFallbackAI.generateSessionSummary).toHaveBeenCalledWith(mockTabs)
-    })
-  })
-
-  describe('error handling', () => {
-    it('should fallback gracefully when Chrome AI check fails', async () => {
-      mockChromeAI.checkAvailability.mockRejectedValue(new Error('API error'))
-
-      const result = await aiService.initialize()
-
-      // AIService falls back to rule-based AI when Chrome AI fails
-      expect(result.success).toBe(true)
-      expect(result.aiType).toBe('fallback')
-    })
-
-    it('should use emergency fallback when all AI services fail', async () => {
-      const mockTabs = createMockTabs()
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-      mockChromeAI.generateSessionName.mockRejectedValue(new Error('Generation failed'))
-      mockFallbackAI.generateSessionName.mockRejectedValue(new Error('Fallback failed'))
-
-      await aiService.initialize()
-      const result = await aiService.generateSessionName(mockTabs)
-
-      // AIService uses emergency fallback which always succeeds
-      expect(result.success).toBe(true)
-      expect(result.name).toBeDefined()
-    })
-  })
-
-  describe('type validation', () => {
-    it('should validate tabs input format', async () => {
-      const invalidTabs = [{ url: 'not-a-valid-tab', id: 1, index: 0, title: 'Test', pinned: false, active: true }]
-
-      mockChromeAI.checkAvailability.mockResolvedValue({ available: true })
-      mockChromeAI.initialize.mockResolvedValue({ success: true })
-
-      await aiService.initialize()
-
-      // Should not throw with invalid input, but return error response
-      const result = await aiService.generateSessionName(invalidTabs)
-
-      expect(typeof result.success).toBe('boolean')
-    })
-  })
-})
-
-// Helper function to create mock tabs
-function createMockTabs() {
+function createMockTabs(): SessionTab[] {
   return [
     {
       id: 1,
@@ -247,6 +89,233 @@ function createMockTabs() {
       title: 'Gap - Clothing Store',
       pinned: false,
       active: false,
-    }
-  ]
+    },
+  ];
 }
+
+describe('AIService', () => {
+  let aiService: AIService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    AIService['instance'] = undefined as unknown as AIService;
+    mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('chrome'));
+    aiService = AIService.getInstance();
+  });
+
+  describe('getInstance', () => {
+    it('returns singleton instance', () => {
+      expect(AIService.getInstance()).toBe(aiService);
+    });
+  });
+
+  describe('getAIStatus', () => {
+    it('does not falsely claim Chrome AI is ready before initialization', () => {
+      const status = aiService.getAIStatus();
+
+      expect(status.initialized).toBe(false);
+      expect(status.chromeAvailable).toBe(false);
+      expect(status.chromeStatus).toBe('Not initialized');
+    });
+
+    it('reports accurate status after initializing with Chrome AI', async () => {
+      mockChromeAI.checkAvailability.mockResolvedValue({ available: true });
+      mockChromeAI.initialize.mockResolvedValue({ success: true });
+
+      await aiService.initialize();
+      const status = aiService.getAIStatus();
+
+      expect(status.initialized).toBe(true);
+      expect(status.type).toBe('chrome');
+      expect(status.chromeAvailable).toBe(true);
+    });
+  });
+
+  describe('provider selection from settings.ai.provider', () => {
+    it('initializes with Chrome AI when provider is chrome and available', async () => {
+      mockChromeAI.checkAvailability.mockResolvedValue({ available: true });
+      mockChromeAI.initialize.mockResolvedValue({ success: true });
+
+      const result = await aiService.initialize();
+
+      expect(result.success).toBe(true);
+      expect(result.aiType).toBe('chrome');
+      expect(mockChromeAI.checkAvailability).toHaveBeenCalled();
+      expect(mockChromeAI.initialize).toHaveBeenCalled();
+      expect(mockLocalAI.checkAvailability).not.toHaveBeenCalled();
+    });
+
+    it('uses OpenAICompatibleAIService when provider is local and available', async () => {
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('local'));
+      mockLocalAI.checkAvailability.mockResolvedValue({ available: true, status: 'available' });
+      mockLocalAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Local LLM Shopping',
+      });
+
+      const tabs = createMockTabs();
+      const initResult = await aiService.initialize();
+      const nameResult = await aiService.generateSessionName(tabs);
+
+      expect(initResult.aiType).toBe('local');
+      expect(nameResult).toEqual({
+        success: true,
+        name: 'Local LLM Shopping',
+        aiType: 'local',
+      });
+      expect(mockChromeAI.checkAvailability).not.toHaveBeenCalled();
+    });
+
+    it('falls back to FallbackAIService when local provider is unavailable or errors', async () => {
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('local'));
+      mockLocalAI.checkAvailability.mockResolvedValue({
+        available: true,
+        status: 'available',
+      });
+      mockLocalAI.generateSessionName.mockResolvedValue({
+        success: false,
+        error: 'Connection refused',
+      });
+      mockFallbackAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Shopping - amazon',
+      });
+
+      const result = await aiService.generateSessionName(createMockTabs());
+
+      expect(result).toEqual({
+        success: true,
+        name: 'Shopping - amazon',
+        aiType: 'fallback',
+      });
+    });
+
+    it('uses FallbackAIService directly when provider is fallback without calling Chrome or Local AI', async () => {
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('fallback'));
+      mockFallbackAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Shopping - amazon',
+      });
+
+      const initResult = await aiService.initialize();
+      const nameResult = await aiService.generateSessionName(createMockTabs());
+
+      expect(initResult.aiType).toBe('fallback');
+      expect(nameResult).toEqual({
+        success: true,
+        name: 'Shopping - amazon',
+        aiType: 'fallback',
+      });
+      expect(mockChromeAI.checkAvailability).not.toHaveBeenCalled();
+      expect(mockLocalAI.checkAvailability).not.toHaveBeenCalled();
+    });
+
+    it('re-resolves provider when settings.ai.provider changes at runtime', async () => {
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('fallback'));
+      mockFallbackAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Fallback Name',
+      });
+
+      const first = await aiService.generateSessionName(createMockTabs());
+      expect(first.aiType).toBe('fallback');
+
+      // User switches to local in Settings
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('local'));
+      mockLocalAI.checkAvailability.mockResolvedValue({ available: true, status: 'available' });
+      mockLocalAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Local Name',
+      });
+
+      const second = await aiService.generateSessionName(createMockTabs());
+      expect(second).toEqual({
+        success: true,
+        name: 'Local Name',
+        aiType: 'local',
+      });
+    });
+  });
+
+  describe('fallback & emergency recovery', () => {
+    it('falls back to rule-based AI when Chrome AI is unavailable', async () => {
+      mockChromeAI.checkAvailability.mockResolvedValue({
+        available: false,
+        reason: 'Not available',
+      });
+
+      const result = await aiService.initialize();
+      expect(result.success).toBe(true);
+      expect(result.aiType).toBe('fallback');
+    });
+
+    it('uses emergency fallback when both primary and fallback providers throw', async () => {
+      mockChromeAI.checkAvailability.mockResolvedValue({ available: true });
+      mockChromeAI.initialize.mockResolvedValue({ success: true });
+      mockChromeAI.generateSessionName.mockRejectedValue(new Error('Chrome AI failed'));
+      mockFallbackAI.generateSessionName.mockRejectedValue(new Error('Fallback failed'));
+
+      const result = await aiService.generateSessionName(createMockTabs());
+
+      expect(result.success).toBe(true);
+      expect(result.name).toBeDefined();
+      expect(result.aiType).toBe('fallback');
+    });
+  });
+
+  describe('enrichSession', () => {
+    it('returns name, summary, and tags in a single call using the active provider', async () => {
+      mockChromeAI.checkAvailability.mockResolvedValue({ available: true });
+      mockChromeAI.initialize.mockResolvedValue({ success: true });
+      mockChromeAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Shopping Comparison',
+      });
+      mockChromeAI.generateSessionSummary.mockResolvedValue({
+        success: true,
+        summary: 'Comparing electronics and clothing stores',
+      });
+      mockChromeAI.generateSessionTags.mockResolvedValue({
+        success: true,
+        tags: ['shopping', 'electronics'],
+      });
+
+      const enriched = await aiService.enrichSession(createMockTabs());
+
+      expect(enriched).toEqual({
+        name: 'Shopping Comparison',
+        summary: 'Comparing electronics and clothing stores',
+        tags: ['shopping', 'electronics'],
+        aiType: 'chrome',
+      });
+    });
+
+    it('gracefully falls back per-field when one generation call fails', async () => {
+      mockSettingsService.getSettings.mockResolvedValue(settingsWithProvider('local'));
+      mockLocalAI.checkAvailability.mockResolvedValue({ available: true, status: 'available' });
+      mockLocalAI.generateSessionName.mockResolvedValue({
+        success: true,
+        name: 'Local Name',
+      });
+      mockLocalAI.generateSessionSummary.mockResolvedValue({
+        success: false,
+        error: 'Timeout',
+      });
+      mockLocalAI.generateSessionTags.mockResolvedValue({
+        success: true,
+        tags: ['shopping'],
+      });
+      mockFallbackAI.generateSessionSummary.mockResolvedValue({
+        success: true,
+        summary: '3 tabs across 3 sites',
+      });
+
+      const enriched = await aiService.enrichSession(createMockTabs());
+
+      expect(enriched.name).toBe('Local Name');
+      expect(enriched.summary).toBe('3 tabs across 3 sites');
+      expect(enriched.tags).toEqual(['shopping']);
+      expect(enriched.aiType).toBe('local');
+    });
+  });
+});
