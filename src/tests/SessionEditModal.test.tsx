@@ -1,10 +1,11 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Modal } from '../components/Modal';
 import { Dropdown } from '../components/Dropdown';
 import { SessionEditModal } from '../components/SessionEditModal';
+import { AIService } from '../services/ai/AIService';
 import type { Session } from '../types/session';
 
 function createWrapper() {
@@ -215,5 +216,29 @@ describe('SessionEditModal', () => {
       tags: ['alpha', 'beta'],
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not write a late AI result into another session', async () => {
+    let finish!: (value: { success: true; name: string }) => void;
+    const spy = vi
+      .spyOn(AIService.getInstance(), 'generateSessionName')
+      .mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const Wrapper = createWrapper();
+    const modal = (session: Session) => (
+      <Wrapper>
+        <SessionEditModal isOpen session={session} onClose={() => {}} onSave={() => {}} />
+      </Wrapper>
+    );
+
+    const { rerender } = render(modal(sampleSession));
+    fireEvent.click(screen.getByTitle('Generate name with AI'));
+    await waitFor(() => expect(finish).toBeDefined());
+
+    rerender(modal({ ...sampleSession, id: 'session-2', name: 'Other Session' }));
+    await act(async () => { finish({ success: true, name: 'Name for session 1' }); });
+    await waitFor(() => expect(screen.getByTitle('Generate name with AI')).toBeEnabled());
+
+    expect(screen.getByLabelText('Session Name')).toHaveValue('Other Session');
+    spy.mockRestore();
   });
 });

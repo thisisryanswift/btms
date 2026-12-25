@@ -19,6 +19,8 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
+const PROMPT_TIMEOUT_MS = 30 * 1000;
+
 const DEFAULT_CREATE_OPTIONS: LanguageModelCreateOptions = {
   expectedInputLanguages: ['en'],
   expectedOutputLanguages: ['en'],
@@ -155,6 +157,7 @@ export class ChromeAIService {
   /**
    * Execute a single prompt in an isolated session (cloned from base or freshly created)
    * and always destroy it afterward to prevent multi-turn context accumulation.
+   * Aborts if the model does not answer in time, so callers can use the fallback.
    */
   private async executeIsolatedPrompt(prompt: string): Promise<string> {
     if (!this.model) {
@@ -170,9 +173,15 @@ export class ChromeAIService {
         ? await baseSession.clone()
         : await LanguageModel.create(this.createOptions);
 
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new Error('Chrome AI did not respond in time')),
+      PROMPT_TIMEOUT_MS
+    );
     try {
-      return await isolatedSession.prompt(prompt);
+      return await isolatedSession.prompt(prompt, { signal: controller.signal });
     } finally {
+      clearTimeout(timer);
       isolatedSession.destroy();
     }
   }

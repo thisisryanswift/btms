@@ -1,6 +1,7 @@
 import type { Session, SessionTab, SessionWindow } from '../types/session';
 import { generatePrefixedSessionId } from '../lib/uuid';
-import { getSessions, saveSessions } from '../lib/storage';
+import { getSessions, updateSessions } from '../lib/storage';
+import { areWindowSetsEqual } from './recovery/liveState';
 import { isSafeUrl } from './sessions/urlValidation';
 
 const VALID_WINDOW_STATES = new Set<SessionWindow['state']>([
@@ -62,7 +63,8 @@ function sanitizeWindow(rawWindow: Record<string, unknown>, windowIndex: number)
         ? rawWindow.id
         : windowIndex + 1,
     focused: rawWindow.focused === true,
-    incognito: rawWindow.incognito === true,
+    // Lean towards private: a mistyped flag must not make a private window regular
+    incognito: Boolean(rawWindow.incognito),
     state,
     tabs,
   };
@@ -202,30 +204,32 @@ export class ImportExportService {
     }
 
     const validData = importData as { sessions: Record<string, unknown>[] };
-    const existingSessions = await getSessions();
-    const allSessions: Session[] = [...existingSessions];
 
-    for (const sessionData of validData.sessions) {
-      try {
-        const now = Date.now();
-        const newSession = sanitizeSession(sessionData, now);
+    await updateSessions((existingSessions) => {
+      const allSessions: Session[] = [...existingSessions];
 
-        // Deduplicate against BOTH existing sessions AND already-accepted sessions in this batch
-        if (this.isDuplicateContent(newSession, allSessions)) {
-          result.duplicates++;
-          continue;
+      for (const sessionData of validData.sessions) {
+        try {
+          const now = Date.now();
+          const newSession = sanitizeSession(sessionData, now);
+
+          // Deduplicate against BOTH existing sessions AND already-accepted sessions in this batch
+          if (this.isDuplicateContent(newSession, allSessions)) {
+            result.duplicates++;
+            continue;
+          }
+
+          allSessions.unshift(newSession);
+          result.imported++;
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+          const label = typeof sessionData.name === 'string' ? sessionData.name : 'unknown';
+          result.errors.push(`Failed to import "${label}": ${errorMessage}`);
         }
-
-        allSessions.unshift(newSession);
-        result.imported++;
-      } catch (error) {
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        const label = typeof sessionData.name === 'string' ? sessionData.name : 'unknown';
-        result.errors.push(`Failed to import "${label}": ${errorMessage}`);
       }
-    }
 
-    await saveSessions(allSessions);
+      return allSessions;
+    });
     return result;
   }
 
@@ -307,17 +311,15 @@ export class ImportExportService {
   }
 
   /**
-   * Check if session content is duplicated against existing or intra-batch sessions
+   * A session is a duplicate if one with the same name (existing or intra-batch)
+   * already holds the same URLs, in the same order and windows
    */
   private isDuplicateContent(newSession: Session, existingSessions: Session[]): boolean {
-    return existingSessions.some((existing) => {
-      if (existing.name === newSession.name) {
-        const tabCountMatch = Math.abs(existing.tabCount - newSession.tabCount) <= 1;
-        const windowCountMatch = existing.windowCount === newSession.windowCount;
-        return tabCountMatch && windowCountMatch;
-      }
-      return false;
-    });
+    return existingSessions.some(
+      (existing) =>
+        existing.name === newSession.name &&
+        areWindowSetsEqual(existing.windows, newSession.windows)
+    );
   }
 
   /**

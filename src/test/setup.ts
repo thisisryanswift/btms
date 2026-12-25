@@ -71,3 +71,17 @@ Object.defineProperty(globalThis, 'LanguageModel', {
   writable: true,
   configurable: true,
 });
+
+// jsdom has no Web Locks. Exclusive-only fake: callbacks for one name run in order.
+const lockTails = new Map<string, Promise<unknown>>();
+
+Object.defineProperty(navigator, 'locks', {
+  value: {
+    request: <T>(name: string, callback: () => Promise<T>): Promise<T> => {
+      const run = (lockTails.get(name) ?? Promise.resolve()).then(callback);
+      lockTails.set(name, run.catch(() => {}));
+      return run;
+    },
+  },
+  configurable: true,
+});

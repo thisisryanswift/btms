@@ -202,4 +202,31 @@ describe('ChromeAIService', () => {
       expect(baseSession.clone).toHaveBeenCalledTimes(2);
     });
   });
+
+  describe('prompt timeout', () => {
+    it('aborts a prompt that never settles and destroys its session', async () => {
+      vi.useFakeTimers();
+      try {
+        const stuck = createMockSession();
+        stuck.prompt.mockImplementation(((_input: string, options?: { signal?: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            options?.signal?.addEventListener('abort', () => reject(options.signal!.reason));
+          })) as any);
+        const baseSession = createMockSession();
+        baseSession.clone.mockResolvedValue(stuck);
+        vi.mocked(LanguageModel.availability).mockResolvedValue('available');
+        vi.mocked(LanguageModel.create).mockResolvedValue(baseSession);
+
+        const settled = vi.fn();
+        void service.generateSessionName([makeTab('https://a.com/', 'A')]).then(settled);
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(settled).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+        expect(stuck.destroy).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

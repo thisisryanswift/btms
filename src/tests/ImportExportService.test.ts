@@ -190,4 +190,43 @@ describe('ImportExportService', () => {
       expect(stored).toHaveLength(1);
     });
   });
+
+  describe('duplicate detection by URL', () => {
+    const importWindows = (...windows: string[][]) =>
+      service.importSessions(
+        JSON.stringify({
+          sessions: [
+            { name: 'Research', windows: windows.map((urls) => ({ tabs: urls.map((url) => ({ url })) })) },
+          ],
+        })
+      );
+
+    it('imports a different session that shares its name and tab count', async () => {
+      await importWindows(['https://a.com/', 'https://b.com/']);
+
+      expect(await importWindows(['https://c.com/', 'https://d.com/'])).toMatchObject({ imported: 1, duplicates: 0 });
+      expect(await importWindows(['https://b.com/', 'https://a.com/'])).toMatchObject({ imported: 1, duplicates: 0 });
+      expect(await importWindows(['https://a.com/', 'https://b.com/'])).toMatchObject({ imported: 0, duplicates: 1 });
+    });
+  });
+
+  it('keeps a window private when its incognito flag has the wrong type', async () => {
+    await service.importSessions(
+      JSON.stringify({
+        sessions: [{ name: 'Private', windows: [{ incognito: 'true', tabs: [{ url: 'https://a.com/' }] }] }],
+      })
+    );
+    expect((localStore[SESSIONS_STORAGE_KEY] as Session[])[0].windows[0].incognito).toBe(true);
+  });
+
+  it('does not drop a session saved while an import is running', async () => {
+    vi.mocked(chrome.storage.local.get).mockImplementation(async (key: any) =>
+      structuredClone({ [key]: localStore[key] })
+    );
+    const session = (name: string) => ({ name, windows: [{ tabs: [{ url: 'https://a.com/' }] }] });
+    await Promise.all(
+      ['One', 'Two'].map((name) => service.importSessions(JSON.stringify({ sessions: [session(name)] })))
+    );
+    expect((localStore[SESSIONS_STORAGE_KEY] as Session[]).map((s) => s.name).sort()).toEqual(['One', 'Two']);
+  });
 });

@@ -48,6 +48,12 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
     return Array.from(tags).sort();
   }, [sessions]);
 
+  // A tag that no longer exists has no button to deselect it, so it must not keep filtering
+  const activeTags = useMemo(
+    () => selectedTags.filter((tag) => availableTags.includes(tag)),
+    [selectedTags, availableTags]
+  );
+
   const filteredSessions = useMemo(() => {
     let result = sessions;
 
@@ -68,14 +74,14 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
       );
     }
 
-    if (selectedTags.length > 0) {
-      result = result.filter((s) => selectedTags.every((t) => s.tags.includes(t)));
+    if (activeTags.length > 0) {
+      result = result.filter((s) => activeTags.every((t) => s.tags.includes(t)));
     }
 
     return result;
-  }, [sessions, searchQuery, selectedTags]);
+  }, [sessions, searchQuery, activeTags]);
 
-  const hasActiveFilters = searchQuery.trim().length > 0 || selectedTags.length > 0;
+  const hasActiveFilters = searchQuery.trim().length > 0 || activeTags.length > 0;
 
   const handleToggleExpanded = useCallback((sessionId: string) => {
     setExpandedSession((prev) => (prev === sessionId ? null : sessionId));

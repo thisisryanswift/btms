@@ -250,4 +250,31 @@ describe('SettingsService', () => {
       expect(chrome.storage.onChanged.removeListener).toHaveBeenCalledWith(registeredListener);
     });
   });
+
+  describe('whole-number snapshot limits', () => {
+    it.each([
+      ['snapshots.maxSnapshots', { snapshots: { maxSnapshots: 0.5 } }],
+      ['snapshots.maxSnapshots', { snapshots: { maxSnapshots: -1 } }],
+      ['snapshots.intervalMinutes', { snapshots: { intervalMinutes: 1.5 } }],
+    ])('refuses to import or save an invalid %s: %j', async (name, updates) => {
+      await expect(service.importSettings(JSON.stringify(updates))).rejects.toThrow();
+      await expect(service.updateSettings(updates)).rejects.toThrow(`${name} must be a whole number`);
+      expect(chrome.storage.sync.set).not.toHaveBeenCalled();
+    });
+
+    it('replaces invalid limits that are already stored, so later saves still work', async () => {
+      syncStore[SETTINGS_STORAGE_KEY] = { snapshots: { enabled: false, maxSnapshots: 0.5 } };
+      const settings = await service.getSettings();
+      expect(settings.snapshots).toEqual({ ...DEFAULT_SETTINGS.snapshots, enabled: false });
+      await expect(service.updateSettings(settings)).resolves.toEqual(settings);
+    });
+
+    it('replaces invalid limits in change events from other devices', () => {
+      const callback = vi.fn();
+      service.onSettingsChanged(callback);
+      const listener = vi.mocked(chrome.storage.onChanged.addListener).mock.calls[0][0];
+      listener({ [SETTINGS_STORAGE_KEY]: { newValue: { snapshots: { intervalMinutes: 0.5 } } } }, 'sync');
+      expect(callback.mock.calls[0][0].snapshots).toEqual(DEFAULT_SETTINGS.snapshots);
+    });
+  });
 });

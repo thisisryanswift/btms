@@ -2,12 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { restoreSession } from '../services/sessions/restore';
 import { SETTINGS_STORAGE_KEY } from '../lib/constants';
 import { DEFAULT_SETTINGS } from '../types/settings';
-import type { Session } from '../types/session';
+import type { Session, SessionWindow } from '../types/session';
 
 describe('restore service', () => {
   const tabsGroup = vi.fn();
   const tabsDiscard = vi.fn();
   const tabGroupsUpdate = vi.fn();
+  type UpdateListener = (tabId: number, change: { url?: string }) => void;
+  const tabsGet = vi.fn();
+  const isAllowedIncognitoAccess = vi.fn();
+  const updateListeners = new Set<UpdateListener>();
   let nextTabId: number;
   let nextWindowId: number;
 
@@ -72,6 +76,16 @@ describe('restore service', () => {
 
     (chrome.tabs as any).group = tabsGroup;
     (chrome.tabs as any).discard = tabsDiscard;
+    // By default tabs have already reached their URL when asked
+    (chrome.tabs as any).get = tabsGet;
+    (chrome.tabs as any).onUpdated = {
+      addListener: (fn: UpdateListener) => updateListeners.add(fn),
+      removeListener: (fn: UpdateListener) => updateListeners.delete(fn),
+    };
+    (chrome as any).extension = { isAllowedIncognitoAccess };
+    updateListeners.clear();
+    tabsGet.mockReset().mockResolvedValue({ url: 'https://committed.example.com/' });
+    isAllowedIncognitoAccess.mockReset().mockResolvedValue(true);
     (chrome as any).tabGroups = {
       TAB_GROUP_ID_NONE: -1,
       get: vi.fn(),
@@ -214,5 +228,131 @@ describe('restore service', () => {
     expect(tabsGroup).not.toHaveBeenCalled();
     expect(tabGroupsUpdate).not.toHaveBeenCalled();
     expect(tabsDiscard).not.toHaveBeenCalled();
+  });
+
+  const win = (overrides: Partial<SessionWindow> = {}, urls = ['https://a.com/', 'https://b.com/']): SessionWindow => ({
+    id: 1, focused: false, incognito: false, state: 'normal',
+    tabs: urls.map((url, index) => ({ id: index, index, url, title: url, pinned: false, active: index === 0 })),
+    ...overrides,
+  });
+  const sessionOf = (...windows: SessionWindow[]): Session => ({
+    ...sampleSession, windows, windowCount: windows.length, tabCount: windows.flatMap((w) => w.tabs).length,
+  });
+  const createdWindows = () => vi.mocked(chrome.windows.create).mock.calls.map(([data]) => data as any);
+
+  describe('window states', () => {
+    beforeEach(() => {
+      // Same rule Chromium applies in windows.create
+      const create = vi.mocked(chrome.windows.create).getMockImplementation()!;
+      vi.mocked(chrome.windows.create).mockImplementation((async (data: any) => {
+        if (
+          (data.state === 'minimized' && data.focused === true) ||
+          ((data.state === 'maximized' || data.state === 'fullscreen') && data.focused === false)
+        ) {
+          throw new Error('Invalid value for state');
+        }
+        return (create as any)(data);
+      }) as any);
+    });
+
+    it.each([
+      ['maximized', false], ['fullscreen', false], ['minimized', true], ['normal', false], ['normal', true],
+    ] as const)('restores a %s window saved with focused=%s', async (state, focused) => {
+      const result = await restoreSession(sessionOf(win({ state, focused })));
+      expect(result.restoredTabCount).toBe(2);
+      expect(createdWindows()[0]).toMatchObject({ state });
+    });
+
+    it('gives focus back to the window that had it', async () => {
+      await restoreSession(sessionOf(win({ focused: true, state: 'maximized' }), win({ state: 'maximized' })));
+      expect(chrome.windows.update).toHaveBeenCalledWith(100, { focused: true });
+    });
+
+    it('restores the remaining windows when one fails, then reports the failure', async () => {
+      vi.mocked(chrome.windows.create).mockRejectedValueOnce(new Error('bad url'));
+      await expect(restoreSession(sessionOf(win(), win()))).rejects.toThrow('Failed to restore 1 of 2 windows');
+      expect(chrome.windows.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('Lazy Restore', () => {
+    it('discards tabs only once their URL is committed', async () => {
+      tabsGet.mockResolvedValue({ url: '' });
+      const done = restoreSession(sessionOf(win()));
+      await vi.waitFor(() => expect(tabsGet).toHaveBeenCalledWith(501));
+      await Promise.resolve();
+      expect(tabsDiscard).not.toHaveBeenCalled();
+
+      for (const listener of [...updateListeners]) listener(501, { url: 'https://b.com/' });
+      await done;
+      expect(tabsDiscard.mock.calls).toEqual([[501]]);
+      expect(updateListeners.size).toBe(0);
+    });
+
+    it('leaves tabs that never commit loaded and removes its listener', async () => {
+      vi.useFakeTimers();
+      try {
+        tabsGet.mockResolvedValue({ url: '' });
+        const done = restoreSession(sessionOf(win()));
+        await vi.advanceTimersByTimeAsync(60_000);
+        await done;
+        expect(tabsDiscard).not.toHaveBeenCalled();
+        expect(updateListeners.size).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe('private windows', () => {
+    beforeEach(() => {
+      const create = vi.mocked(chrome.windows.create).getMockImplementation()!;
+      vi.mocked(chrome.windows.create).mockImplementation((async (data: any) => {
+        if (!Array.isArray(data.url)) return (create as any)(data);
+        return {
+          id: nextWindowId++,
+          incognito: data.incognito,
+          tabs: data.url.map((pendingUrl: string) => ({ id: nextTabId++, url: '', pendingUrl })),
+        };
+      }) as any);
+      vi.mocked(chrome.windows.getCurrent as any).mockResolvedValue({ id: 42 });
+    });
+
+    it.each(['new-window', 'current-window'] as const)('reopens them as private windows (%s)', async (target) => {
+      const result = await restoreSession(sessionOf(win({ incognito: true })), { target });
+      expect(createdWindows()).toEqual([
+        expect.objectContaining({ incognito: true, url: ['https://a.com/', 'https://b.com/'] }),
+      ]);
+      // tabs.create moves some URLs from a private window to a regular one
+      expect(chrome.tabs.create).not.toHaveBeenCalled();
+      expect(result.restoredTabCount).toBe(2);
+    });
+
+    it.each(['new-window', 'current-window'] as const)(
+      'opens nothing for them without incognito access, but restores the rest (%s)',
+      async (target) => {
+        isAllowedIncognitoAccess.mockResolvedValue(false);
+        const session = sessionOf(win({ incognito: true }, ['https://private.com/']), win({}, ['https://public.com/']));
+        await expect(restoreSession(session, { target })).rejects.toThrow(/Failed to restore 1 of 2 windows.*Incognito/);
+
+        const opened = JSON.stringify([createdWindows(), vi.mocked(chrome.tabs.create).mock.calls]);
+        expect(opened).toContain('https://public.com/');
+        expect(opened).not.toContain('https://private.com/');
+      }
+    );
+
+    it('keeps pins and tab groups on the right tabs when Chrome drops a URL', async () => {
+      const privateWindow = win({ incognito: true }, ['chrome://settings/', 'https://a.com', 'https://b.com']);
+      privateWindow.tabs[1].pinned = true;
+      Object.assign(privateWindow.tabs[2], { groupId: 5, groupTitle: 'G', groupColor: 'red' });
+      vi.mocked(chrome.windows.create).mockResolvedValue({
+        id: 100,
+        tabs: [{ id: 500, pendingUrl: 'https://a.com/' }, { id: 501, pendingUrl: 'https://b.com/' }],
+      } as any);
+
+      await restoreSession(sessionOf(privateWindow));
+      expect(chrome.tabs.update).toHaveBeenCalledWith(500, { pinned: true });
+      expect(tabsGroup).toHaveBeenCalledWith({ tabIds: [501], createProperties: { windowId: 100 } });
+    });
   });
 });

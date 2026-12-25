@@ -13,7 +13,8 @@ BTMS is a modern, AI-powered browser extension that makes managing browser sessi
 ### Core Session Management
 - **Save Sessions** - Capture all open tabs with one click
 - **Restore Sessions** - Reopen entire sessions in new windows
-- **Lazy Tab Loading** - Restore tabs without loading until clicked (faster restore)
+- **Lazy Restore** - Unload background tabs right after restoring them, until clicked (saves memory)
+- **Private Windows** - Reopened as private windows, only when BTMS is allowed in Incognito
 - **View Sessions** - Browse saved sessions with expandable details
 - **Edit Sessions** - Modify session names and tags
 - **Delete Sessions** - Remove sessions with confirmation dialog
@@ -44,7 +45,7 @@ BTMS is a modern, AI-powered browser extension that makes managing browser sessi
 
 ```bash
 # Clone the repository
-git clone https://github.com/rswift/btms.git
+git clone https://github.com/thisisryanswift/btms.git
 cd btms
 
 # Install dependencies
@@ -54,7 +55,7 @@ npm install
 npm run dev
 ```
 
-This will open Chrome with the extension loaded. The popup appears when you click the BTMS icon.
+This will open Chrome with the extension loaded. The Side Panel opens when you click the BTMS icon.
 
 ### Build for Production
 
@@ -67,7 +68,10 @@ Output will be in `.output/chrome-mv3/`
 ## 🧪 Testing
 
 ```bash
-# Run tests
+# Type-check
+npm run typecheck
+
+# Run tests in watch mode
 npm run test
 
 # Run tests once
@@ -82,13 +86,12 @@ npm run test:ui
 ```
 btms/                          # Project root (flat WXT structure)
 ├── entrypoints/               # Extension entry points
-│   ├── popup/                 # Main popup UI
-│   ├── options.open-in-tab/   # Settings page
-│   ├── sidepanel/             # Side panel
-│   └── background.ts          # Service worker for auto-save
+│   ├── options.open-in-tab/   # Manager (full tab)
+│   ├── sidepanel/             # Main UI (Side Panel)
+│   └── background.ts          # Service worker for Snapshots
 ├── src/
 │   ├── components/            # React components
-│   │   ├── Popup.tsx
+│   │   ├── SidePanelApp.tsx   # Main UI
 │   │   ├── SessionList.tsx
 │   │   ├── SessionItem.tsx
 │   │   └── OptionsApp.tsx
@@ -96,7 +99,8 @@ btms/                          # Project root (flat WXT structure)
 │   ├── lib/                   # Shared utilities
 │   ├── services/              # AI, Import/Export, Settings
 │   ├── types/                 # TypeScript types
-│   └── test/                  # Test setup and mocks
+│   ├── test/                  # Test setup and mocks
+│   └── tests/                 # Tests
 ├── docs/                      # Documentation
 ├── wxt.config.ts              # WXT configuration
 ├── vitest.config.ts           # Test configuration

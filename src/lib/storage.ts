@@ -13,6 +13,23 @@ import {
 // Re-export storage keys for convenience
 export { SESSIONS_STORAGE_KEY, SNAPSHOTS_STORAGE_KEY, LIVE_STATE_STORAGE_KEY };
 
+/**
+ * Read, change and write back one stored list as a single step. The Web Lock is
+ * shared by the service worker and every extension page, so overlapping changes
+ * cannot overwrite each other. Do not call it (or anything using it for the same
+ * key) from inside `update`: the lock is not reentrant.
+ */
+async function updateList<T>(key: string, update: (items: T[]) => T[]): Promise<void> {
+  await navigator.locks.request(`btms-${key}`, async () => {
+    const result = await chrome.storage.local.get(key);
+    const current = (result[key] as T[] | undefined) || [];
+    const next = update(current);
+    if (next !== current) {
+      await chrome.storage.local.set({ [key]: next });
+    }
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Sessions CRUD (`sessions` key in chrome.storage.local)
 // ---------------------------------------------------------------------------
@@ -22,14 +39,19 @@ export async function getSessions(): Promise<Session[]> {
   return (result[SESSIONS_STORAGE_KEY] as Session[] | undefined) || [];
 }
 
+/**
+ * Change the Session list atomically. Return the same array to write nothing.
+ */
+export async function updateSessions(update: (sessions: Session[]) => Session[]): Promise<void> {
+  await updateList(SESSIONS_STORAGE_KEY, update);
+}
+
 export async function saveSessions(sessions: Session[]): Promise<void> {
-  await chrome.storage.local.set({ [SESSIONS_STORAGE_KEY]: sessions });
+  await updateSessions(() => sessions);
 }
 
 export async function addSession(session: Session): Promise<void> {
-  const sessions = await getSessions();
-  sessions.unshift(session);
-  await saveSessions(sessions);
+  await updateSessions((sessions) => [session, ...sessions]);
 }
 
 export async function getSession(id: string): Promise<Session | null> {
@@ -41,25 +63,21 @@ export async function updateSession(
   id: string,
   updates: Partial<Session>
 ): Promise<Session | null> {
-  const sessions = await getSessions();
-  const index = sessions.findIndex((s) => s.id === id);
-  if (index === -1) {
-    return null;
-  }
-  const updated: Session = {
-    ...sessions[index],
-    ...updates,
-    updatedAt: Date.now(),
-  };
-  sessions[index] = updated;
-  await saveSessions(sessions);
+  let updated: Session | null = null;
+  await updateSessions((sessions) => {
+    const existing = sessions.find((s) => s.id === id);
+    if (!existing) {
+      return sessions;
+    }
+    const next: Session = { ...existing, ...updates, updatedAt: Date.now() };
+    updated = next;
+    return sessions.map((s) => (s === existing ? next : s));
+  });
   return updated;
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  const sessions = await getSessions();
-  const filtered = sessions.filter((s) => s.id !== id);
-  await saveSessions(filtered);
+  await updateSessions((sessions) => sessions.filter((s) => s.id !== id));
 }
 
 // ---------------------------------------------------------------------------
@@ -72,20 +90,19 @@ export async function getSnapshots(): Promise<Snapshot[]> {
 }
 
 export async function saveSnapshots(snapshots: Snapshot[]): Promise<void> {
-  await chrome.storage.local.set({ [SNAPSHOTS_STORAGE_KEY]: snapshots });
+  await updateList<Snapshot>(SNAPSHOTS_STORAGE_KEY, () => snapshots);
 }
 
 export async function addSnapshot(
   snapshot: Snapshot,
   maxSnapshots?: number
 ): Promise<void> {
-  const snapshots = await getSnapshots();
-  snapshots.unshift(snapshot);
-  const trimmed =
-    typeof maxSnapshots === 'number' && maxSnapshots > 0
+  await updateList<Snapshot>(SNAPSHOTS_STORAGE_KEY, (existing) => {
+    const snapshots = [snapshot, ...existing];
+    return typeof maxSnapshots === 'number' && maxSnapshots > 0
       ? snapshots.slice(0, maxSnapshots)
       : snapshots;
-  await saveSnapshots(trimmed);
+  });
 }
 
 export async function getSnapshot(id: string): Promise<Snapshot | null> {
@@ -94,9 +111,9 @@ export async function getSnapshot(id: string): Promise<Snapshot | null> {
 }
 
 export async function deleteSnapshot(id: string): Promise<void> {
-  const snapshots = await getSnapshots();
-  const filtered = snapshots.filter((s) => s.id !== id);
-  await saveSnapshots(filtered);
+  await updateList<Snapshot>(SNAPSHOTS_STORAGE_KEY, (snapshots) =>
+    snapshots.filter((s) => s.id !== id)
+  );
 }
 
 export async function clearSnapshots(): Promise<void> {

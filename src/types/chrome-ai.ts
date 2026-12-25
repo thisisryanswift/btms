@@ -10,7 +10,7 @@ export interface LanguageModelSession {
   topK: number;
   temperature: number;
   onquotaoverflow: (() => void) | null;
-  prompt(input: string): Promise<string>;
+  prompt(input: string, options?: { signal?: AbortSignal }): Promise<string>;
   promptStreaming(input: string): ReadableStream<string>;
   clone?(): Promise<LanguageModelSession>;
   destroy(): void;

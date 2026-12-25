@@ -432,6 +432,30 @@ describe('Snapshot recovery & promotion', () => {
     });
   });
 
+  describe('syncSnapshotAlarm countdown', () => {
+    it('leaves a matching alarm running, but reschedules when the interval changes', async () => {
+      vi.mocked(chrome.alarms.get as any).mockResolvedValue({
+        name: SNAPSHOT_ALARM_NAME,
+        periodInMinutes: DEFAULT_SETTINGS.snapshots.intervalMinutes,
+      });
+      try {
+        await syncSnapshotAlarm(structuredClone(DEFAULT_SETTINGS));
+        expect(chrome.alarms.clear).not.toHaveBeenCalled();
+        expect(chrome.alarms.create).not.toHaveBeenCalled();
+
+        const faster = structuredClone(DEFAULT_SETTINGS);
+        faster.snapshots.intervalMinutes = 5;
+        await syncSnapshotAlarm(faster);
+        expect(chrome.alarms.create).toHaveBeenCalledWith(SNAPSHOT_ALARM_NAME, {
+          delayInMinutes: 5,
+          periodInMinutes: 5,
+        });
+      } finally {
+        vi.mocked(chrome.alarms.get as any).mockReset();
+      }
+    });
+  });
+
   describe('promoteSnapshotToSession', () => {
     it('copies a Snapshot into sessions with a new UUID and triggers async AI enrichment', async () => {
       const enrichSpy = vi

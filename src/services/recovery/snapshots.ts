@@ -56,13 +56,21 @@ function buildSnapshot(
  */
 export async function syncSnapshotAlarm(settingsOverride?: BTMSSettings): Promise<void> {
   const settings = settingsOverride ?? (await SettingsService.getInstance().getSettings());
-  await chrome.alarms.clear(SNAPSHOT_ALARM_NAME);
+  const { enabled, intervalMinutes } = settings.snapshots;
 
-  if (!settings.snapshots.enabled) {
+  if (enabled) {
+    // Recreating the alarm restarts its countdown, so leave a matching one alone
+    const existing = await chrome.alarms.get(SNAPSHOT_ALARM_NAME);
+    if (existing?.periodInMinutes === intervalMinutes) {
+      return;
+    }
+  }
+
+  await chrome.alarms.clear(SNAPSHOT_ALARM_NAME);
+  if (!enabled) {
     return;
   }
 
-  const intervalMinutes = settings.snapshots.intervalMinutes;
   await chrome.alarms.create(SNAPSHOT_ALARM_NAME, {
     delayInMinutes: intervalMinutes,
     periodInMinutes: intervalMinutes,

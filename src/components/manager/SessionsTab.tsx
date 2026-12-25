@@ -78,11 +78,17 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
     return Array.from(tags).sort((a, b) => a.localeCompare(b));
   }, [sessions]);
 
+  // A tag that no longer exists has no button to deselect it, so it must not keep filtering
+  const activeTags = useMemo(
+    () => selectedTags.filter((tag) => availableTags.includes(tag)),
+    [selectedTags, availableTags]
+  );
+
   const filteredSessions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
     const filtered = sessions.filter((session) => {
-      if (selectedTags.length > 0 && !selectedTags.every((t) => session.tags.includes(t))) {
+      if (activeTags.length > 0 && !activeTags.every((t) => session.tags.includes(t))) {
         return false;
       }
 
@@ -113,7 +119,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
           return b.createdAt - a.createdAt;
       }
     });
-  }, [sessions, searchQuery, selectedTags, sortBy]);
+  }, [sessions, searchQuery, activeTags, sortBy]);
 
   const handleToggleTag = (tag: string) => {
     setSelectedTags((prev) =>

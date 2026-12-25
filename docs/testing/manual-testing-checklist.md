@@ -16,7 +16,7 @@
 - [ ] No console errors on initial load
 
 ### ✅ **Popup Interface**
-- [ ] Popup opens correctly from toolbar
+- [ ] Side Panel opens from the toolbar icon
 - [ ] Layout is responsive and fits within 800x600px limits
 - [ Loading states display during operations
 - [ ] Error messages show when appropriate

@@ -15,6 +15,16 @@ function cloneDefaults(): BTMSSettings {
   return structuredClone(DEFAULT_SETTINGS);
 }
 
+/** Snapshot limits that must be whole numbers of at least 1 */
+const WHOLE_NUMBER_LIMITS = ['intervalMinutes', 'maxSnapshots'] as const;
+
+function findInvalidLimits(snapshots: Partial<BTMSSettings['snapshots']> | undefined) {
+  return WHOLE_NUMBER_LIMITS.filter((key) => {
+    const value = snapshots?.[key];
+    return value !== undefined && !(Number.isSafeInteger(value) && value >= 1);
+  });
+}
+
 function hasDangerousKeys(value: unknown): boolean {
   if (Array.isArray(value)) {
     return value.some((item) => hasDangerousKeys(item));
@@ -42,15 +52,6 @@ function assertOptionalBoolean(obj: Record<string, unknown>, key: string): void 
 function assertOptionalString(obj: Record<string, unknown>, key: string): void {
   if (key in obj && obj[key] !== undefined && typeof obj[key] !== 'string') {
     throw new Error(`Invalid string for ${key}`);
-  }
-}
-
-function assertOptionalPositiveNumber(obj: Record<string, unknown>, key: string): void {
-  if (key in obj && obj[key] !== undefined) {
-    const val = obj[key];
-    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
-      throw new Error(`Invalid positive number for ${key}`);
-    }
   }
 }
 
@@ -130,8 +131,10 @@ function validateImportedPayload(payload: unknown): DeepPartial<BTMSSettings> {
       throw new Error('Invalid snapshots settings');
     }
     assertOptionalBoolean(payload.snapshots, 'enabled');
-    assertOptionalPositiveNumber(payload.snapshots, 'intervalMinutes');
-    assertOptionalPositiveNumber(payload.snapshots, 'maxSnapshots');
+    const [invalidLimit] = findInvalidLimits(payload.snapshots);
+    if (invalidLimit) {
+      throw new Error(`Invalid whole number for ${invalidLimit}`);
+    }
   }
 
   if ('privacy' in payload && payload.privacy !== undefined) {
@@ -176,7 +179,7 @@ export class SettingsService {
       const result = await chrome.storage.sync.get(SETTINGS_STORAGE_KEY);
       const storedSettings = result[SETTINGS_STORAGE_KEY];
 
-      return this.deepMerge(cloneDefaults(), storedSettings);
+      return this.mergeStoredSettings(storedSettings);
     } catch (error) {
       console.error('❌ Failed to load settings:', error);
       return cloneDefaults();
@@ -188,6 +191,11 @@ export class SettingsService {
    */
   async updateSettings(updates: DeepPartial<BTMSSettings>): Promise<BTMSSettings> {
     try {
+      const [invalidLimit] = findInvalidLimits(updates.snapshots);
+      if (invalidLimit) {
+        throw new Error(`snapshots.${invalidLimit} must be a whole number of at least 1`);
+      }
+
       const currentSettings = await this.getSettings();
       const newSettings = this.deepMerge(currentSettings, updates);
 
@@ -252,8 +260,7 @@ export class SettingsService {
     ) => {
       if (namespace === 'sync' && SETTINGS_STORAGE_KEY in changes) {
         const newValue = changes[SETTINGS_STORAGE_KEY].newValue;
-        const merged = this.deepMerge(cloneDefaults(), newValue);
-        callback(merged);
+        callback(this.mergeStoredSettings(newValue));
       }
     };
 
@@ -262,6 +269,18 @@ export class SettingsService {
     return () => {
       chrome.storage.onChanged.removeListener(listener);
     };
+  }
+
+  /**
+   * Merge stored settings over the defaults. A bad limit must not reach Snapshot
+   * pruning, where a fractional maxSnapshots would delete every Snapshot.
+   */
+  private mergeStoredSettings(stored: unknown): BTMSSettings {
+    const settings = this.deepMerge(cloneDefaults(), stored);
+    for (const key of findInvalidLimits(settings.snapshots)) {
+      settings.snapshots[key] = DEFAULT_SETTINGS.snapshots[key];
+    }
+    return settings;
   }
 
   /**

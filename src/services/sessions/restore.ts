@@ -16,6 +16,9 @@ export interface RestoreSessionResult {
   restoredTabCount: number;
 }
 
+/** How long a lazily restored tab may take to reach its URL before it is left loaded */
+const COMMIT_TIMEOUT_MS = 10 * 1000;
+
 type TabGroupColor = NonNullable<chrome.tabGroups.UpdateProperties['color']>;
 
 const VALID_TAB_GROUP_COLORS = new Set<TabGroupColor>([
@@ -30,9 +33,51 @@ const VALID_TAB_GROUP_COLORS = new Set<TabGroupColor>([
   'orange',
 ]);
 
+interface WindowRestoreOptions {
+  lazyLoad: boolean;
+  restoreTabGroups: boolean;
+  /** Collects Lazy Restore discards so slow tabs do not hold up other windows */
+  pendingDiscards: Promise<void>[];
+}
+
 interface CreatedTabEntry {
   tabId: number;
   source: SessionTab;
+}
+
+/** Resolves true once the tab has navigated to its URL, false on timeout */
+function waitForCommit(tabId: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const finish = (settle: () => void) => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(handleUpdate);
+      settle();
+    };
+    const handleUpdate = (updatedId: number, change: { url?: string }) => {
+      if (updatedId === tabId && change.url) finish(() => resolve(true));
+    };
+    const timer = setTimeout(() => finish(() => resolve(false)), COMMIT_TIMEOUT_MS);
+
+    chrome.tabs.onUpdated.addListener(handleUpdate);
+    // It may have navigated before the listener was added
+    chrome.tabs.get(tabId).then(
+      (tab) => {
+        if (tab.url) finish(() => resolve(true));
+      },
+      (error) => finish(() => reject(error))
+    );
+  });
+}
+
+/** Discarding a tab before it has a URL to come back to would leave it blank */
+async function discardOnceCommitted(tabId: number): Promise<void> {
+  try {
+    if (await waitForCommit(tabId)) {
+      await chrome.tabs.discard(tabId);
+    }
+  } catch {
+    // Tab was closed or is not discardable (e.g. chrome:// or already discarded)
+  }
 }
 
 async function restoreTabGroupsForWindow(
@@ -93,7 +138,7 @@ async function restoreTabGroupsForWindow(
 async function finalizeRestoredWindow(
   windowId: number,
   createdTabs: CreatedTabEntry[],
-  options: { lazyLoad: boolean; restoreTabGroups: boolean; firstTabAlreadyActive: boolean }
+  options: WindowRestoreOptions & { firstTabAlreadyActive: boolean }
 ): Promise<void> {
   if (createdTabs.length === 0) return;
 
@@ -120,28 +165,96 @@ async function finalizeRestoredWindow(
       if (entry.tabId === activeEntry.tabId) {
         continue;
       }
-      try {
-        await chrome.tabs.discard(entry.tabId);
-      } catch {
-        // Tab may not be discardable (e.g. chrome:// or already discarded)
-      }
+      options.pendingDiscards.push(discardOnceCommitted(entry.tabId));
     }
   }
 }
 
+/**
+ * Chrome rejects focused minimized windows and unfocused maximized or
+ * fullscreen ones, so leave `focused` out where the saved value is not allowed.
+ */
+function getWindowState({ state, focused }: SessionWindow) {
+  const isAllowed = state === 'normal' || focused === (state !== 'minimized');
+  return isAllowed ? { state, focused } : { state };
+}
+
+function normalizeUrl(url: string | undefined): string | undefined {
+  try {
+    return url && new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
+/** Pair opened tabs with saved ones, allowing for URLs that Chrome left out */
+function matchOpenedTabs(openedTabs: chrome.tabs.Tab[], savedTabs: SessionTab[]): CreatedTabEntry[] {
+  const entries: CreatedTabEntry[] = [];
+  let next = 0;
+  for (const [index, { id, url, pendingUrl }] of openedTabs.entries()) {
+    const openedUrl = normalizeUrl(pendingUrl || url);
+    const match =
+      openedTabs.length === savedTabs.length
+        ? index
+        : savedTabs.findIndex((tab, i) => i >= next && normalizeUrl(tab.url) === openedUrl);
+    if (match === -1) continue;
+    next = match + 1;
+    if (id !== undefined) entries.push({ tabId: id, source: savedTabs[match] });
+  }
+  return entries;
+}
+
+/**
+ * Reopen a private window as a private window, or fail. All tabs are opened by
+ * windows.create: for URLs not allowed in private windows, tabs.create would
+ * silently use a regular window.
+ */
+async function restorePrivateWindow(
+  win: SessionWindow,
+  options: WindowRestoreOptions
+): Promise<{ windowId: number; tabCount: number }> {
+  // Without access Chrome still opens a private window but does not return it,
+  // so this has to be checked first
+  if (!(await chrome.extension.isAllowedIncognitoAccess())) {
+    throw new Error('Private windows can only be restored when BTMS is allowed in Incognito');
+  }
+
+  const newWindow = await chrome.windows.create({
+    url: win.tabs.map((tab) => tab.url),
+    incognito: true,
+    ...getWindowState(win),
+  });
+  if (!newWindow?.id) {
+    throw new Error('Failed to create window for session restore');
+  }
+
+  const createdTabs = matchOpenedTabs(newWindow.tabs ?? [], win.tabs);
+  for (const { tabId, source } of createdTabs) {
+    if (source.pinned) {
+      await chrome.tabs.update(tabId, { pinned: true });
+    }
+  }
+
+  await finalizeRestoredWindow(newWindow.id, createdTabs, {
+    ...options,
+    firstTabAlreadyActive: true,
+  });
+
+  return { windowId: newWindow.id, tabCount: createdTabs.length };
+}
+
 async function restoreWindowInNewWindow(
   win: SessionWindow,
-  options: { lazyLoad: boolean; restoreTabGroups: boolean }
-): Promise<{ windowId: number; tabCount: number } | null> {
-  if (win.tabs.length === 0) {
-    return null;
+  options: WindowRestoreOptions
+): Promise<{ windowId: number; tabCount: number }> {
+  if (win.incognito) {
+    return restorePrivateWindow(win, options);
   }
 
   const [firstTab, ...remainingTabs] = win.tabs;
   const newWindow = await chrome.windows.create({
     url: firstTab.url,
-    focused: win.focused,
-    state: win.state,
+    ...getWindowState(win),
   });
 
   if (!newWindow?.id) {
@@ -181,8 +294,7 @@ async function restoreWindowInNewWindow(
   }
 
   await finalizeRestoredWindow(newWindow.id, createdTabs, {
-    lazyLoad: options.lazyLoad,
-    restoreTabGroups: options.restoreTabGroups,
+    ...options,
     firstTabAlreadyActive: initialTab?.id !== undefined,
   });
 
@@ -190,14 +302,10 @@ async function restoreWindowInNewWindow(
 }
 
 async function restoreIntoCurrentWindow(
-  session: Session,
-  options: { lazyLoad: boolean; restoreTabGroups: boolean }
-): Promise<{ windowId: number; tabCount: number } | null> {
-  const allTabs = session.windows.flatMap((w) => w.tabs);
-  if (allTabs.length === 0) {
-    return null;
-  }
-
+  windows: SessionWindow[],
+  options: WindowRestoreOptions
+): Promise<{ windowId: number; tabCount: number }> {
+  const allTabs = windows.flatMap((w) => w.tabs);
   const currentWindow = await chrome.windows.getCurrent();
   if (!currentWindow?.id) {
     throw new Error('No current window available to append restored tabs');
@@ -217,8 +325,7 @@ async function restoreIntoCurrentWindow(
   }
 
   await finalizeRestoredWindow(currentWindow.id, createdTabs, {
-    lazyLoad: options.lazyLoad,
-    restoreTabGroups: options.restoreTabGroups,
+    ...options,
     firstTabAlreadyActive: false,
   });
 
@@ -228,6 +335,9 @@ async function restoreIntoCurrentWindow(
 /**
  * Restore a Session's windows, tabs, pinned states, active tabs, and Chrome Tab Groups.
  * Uses real Chrome MV3 Lazy Restore (never Firefox's `discarded: true` on tabs.create).
+ * Private windows always get a private window of their own, whatever the target.
+ * A window that cannot be opened does not stop the others; the failure is
+ * reported once all windows have been tried.
  */
 export async function restoreSession(
   session: Session,
@@ -238,29 +348,65 @@ export async function restoreSession(
   const lazyLoad = options.lazyLoad ?? settings.restore.lazyLoad;
   const restoreTabGroups = options.restoreTabGroups ?? settings.restore.restoreTabGroups;
 
+  const pendingDiscards: Promise<void>[] = [];
+  const windowOptions: WindowRestoreOptions = { lazyLoad, restoreTabGroups, pendingDiscards };
+
   const restoredWindowIds: number[] = [];
   let restoredTabCount = 0;
+  let focusedWindowId: number | undefined;
+  let failedWindowCount = 0;
+  let firstError: unknown;
 
-  if (target === 'current-window') {
-    const result = await restoreIntoCurrentWindow(session, {
-      lazyLoad,
-      restoreTabGroups,
-    });
-    if (result) {
+  const restorable = session.windows.filter((win) => win.tabs.length > 0);
+  const forCurrentWindow =
+    target === 'current-window' ? restorable.filter((win) => !win.incognito) : [];
+  const forNewWindows = restorable.filter((win) => !forCurrentWindow.includes(win));
+
+  const recordFailure = (error: unknown, windowCount: number) => {
+    console.error('❌ Failed to restore window:', error);
+    failedWindowCount += windowCount;
+    firstError ??= error;
+  };
+
+  if (forCurrentWindow.length > 0) {
+    try {
+      const result = await restoreIntoCurrentWindow(forCurrentWindow, windowOptions);
       restoredWindowIds.push(result.windowId);
       restoredTabCount += result.tabCount;
+    } catch (error) {
+      recordFailure(error, forCurrentWindow.length);
     }
-  } else {
-    for (const win of session.windows) {
-      const result = await restoreWindowInNewWindow(win, {
-        lazyLoad,
-        restoreTabGroups,
-      });
-      if (result) {
-        restoredWindowIds.push(result.windowId);
-        restoredTabCount += result.tabCount;
+  }
+
+  for (const win of forNewWindows) {
+    try {
+      const result = await restoreWindowInNewWindow(win, windowOptions);
+      restoredWindowIds.push(result.windowId);
+      restoredTabCount += result.tabCount;
+      if (win.focused && win.state !== 'minimized') {
+        focusedWindowId = result.windowId;
       }
+    } catch (error) {
+      recordFailure(error, 1);
     }
+  }
+
+  // Windows opened later may have taken focus
+  if (focusedWindowId !== undefined) {
+    try {
+      await chrome.windows.update(focusedWindowId, { focused: true });
+    } catch (error) {
+      console.warn('⚠️ Failed to focus restored window:', error);
+    }
+  }
+
+  await Promise.all(pendingDiscards);
+
+  if (failedWindowCount > 0) {
+    const reason = firstError instanceof Error ? firstError.message : String(firstError);
+    throw new Error(
+      `Failed to restore ${failedWindowCount} of ${restorable.length} windows: ${reason}`
+    );
   }
 
   return {

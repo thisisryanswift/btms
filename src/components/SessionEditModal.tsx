@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal } from './Modal';
 import type { Session, SessionTab } from '../types/session';
 import { useAIGeneration } from '../hooks/useAI';
@@ -65,8 +65,13 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         return session.windows.flatMap(window => window.tabs);
     }, [session]);
 
+    // Changes whenever the form is (re)opened or closed, so AI results that
+    // arrive late are not written into a different form
+    const formVersion = useRef(0);
+
     // Reset form state whenever the modal opens or the target session changes
     useEffect(() => {
+        formVersion.current++;
         if (isOpen && session) {
             setName(session.name);
             setSummary(session.summary || '');
@@ -81,15 +86,17 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             return;
         }
         setError(null);
+        const version = formVersion.current;
         try {
             const result = await generateName.mutateAsync(allTabs);
+            if (version !== formVersion.current) return;
             if (result.success && result.name) {
                 setName(result.name);
             } else {
                 setError(result.error || 'Failed to generate name');
             }
         } catch {
-            setError('AI generation failed. Please try again.');
+            if (version === formVersion.current) setError('AI generation failed. Please try again.');
         }
     };
 
@@ -99,15 +106,17 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             return;
         }
         setError(null);
+        const version = formVersion.current;
         try {
             const result = await generateSummary.mutateAsync(allTabs);
+            if (version !== formVersion.current) return;
             if (result.success && result.summary) {
                 setSummary(result.summary);
             } else {
                 setError(result.error || 'Failed to generate summary');
             }
         } catch {
-            setError('AI generation failed. Please try again.');
+            if (version === formVersion.current) setError('AI generation failed. Please try again.');
         }
     };
 
@@ -117,8 +126,10 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             return;
         }
         setError(null);
+        const version = formVersion.current;
         try {
             const result = await generateTags.mutateAsync(allTabs);
+            if (version !== formVersion.current) return;
             if (result.success && result.tags) {
                 const existingTags = tagsString.split(',').map(t => t.trim()).filter(Boolean);
                 const mergedTags = [...new Set([...existingTags, ...result.tags])];
@@ -127,7 +138,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                 setError(result.error || 'Failed to generate tags');
             }
         } catch {
-            setError('AI generation failed. Please try again.');
+            if (version === formVersion.current) setError('AI generation failed. Please try again.');
         }
     };
 
@@ -137,12 +148,14 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
             return;
         }
         setError(null);
+        const version = formVersion.current;
         try {
             const [nameResult, summaryResult, tagsResult] = await Promise.all([
                 generateName.mutateAsync(allTabs),
                 generateSummary.mutateAsync(allTabs),
                 generateTags.mutateAsync(allTabs)
             ]);
+            if (version !== formVersion.current) return;
 
             if (nameResult.success && nameResult.name) {
                 setName(nameResult.name);
@@ -165,7 +178,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                 setError(`Failed to generate: ${failures.join(', ')}`);
             }
         } catch {
-            setError('AI generation failed. Please try again.');
+            if (version === formVersion.current) setError('AI generation failed. Please try again.');
         }
     };
 

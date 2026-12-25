@@ -248,4 +248,37 @@ describe('storage (ADR-0003 split: sessions, snapshots, live_state)', () => {
       expect(await getSnapshots()).toEqual([snapshot]);
     });
   });
+
+  describe('overlapping writes', () => {
+    beforeEach(() => {
+      // Real chrome.storage hands out copies, never shared references
+      vi.mocked(chrome.storage.local.get).mockImplementation(async (keys?: any) =>
+        structuredClone({ [keys]: localStore[keys] })
+      );
+      vi.mocked(chrome.storage.local.set).mockImplementation(async (items: any) => {
+        Object.assign(localStore, structuredClone(items));
+      });
+    });
+
+    it('keeps every session when saves overlap', async () => {
+      await Promise.all(['a', 'b', 'c'].map((id) => addSession(createMockSession({ id }))));
+      expect((await getSessions()).map((s) => s.id).sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('does not resurrect a deleted session when an update overlaps', async () => {
+      await saveSessions([createMockSession({ id: 'a' }), createMockSession({ id: 'b' })]);
+      await Promise.all([deleteSession('a'), updateSession('b', { name: 'renamed' })]);
+      expect(await getSessions()).toMatchObject([{ id: 'b', name: 'renamed' }]);
+    });
+
+    it('keeps every snapshot when windows close at the same time', async () => {
+      await Promise.all(['a', 'b'].map((id) => addSnapshot(createMockSnapshot({ id }), 20)));
+      expect((await getSnapshots()).map((s) => s.id).sort()).toEqual(['a', 'b']);
+    });
+
+    it('returns null and writes nothing when updating an unknown session', async () => {
+      expect(await updateSession('missing', { name: 'x' })).toBeNull();
+      expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+  });
 });
