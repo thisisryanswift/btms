@@ -569,6 +569,31 @@ describe('session operations service', () => {
       await expect(removeTabFromSession('sess-1', 0, 0, shown)).rejects.toThrow(/not found/i);
       expect(storedTabs().map((t) => t.id)).toEqual([3]);
     });
+
+    it.each([
+      ['after it navigated', 'https://navigated.example.com'],
+      ['on the same page', 'https://9.example.com'],
+    ])('a repeated removal spares the same browser tab added again %s', async (_when, url) => {
+      const query = chrome.tabs.query as ReturnType<typeof vi.fn>;
+      query.mockResolvedValueOnce([{ ...makeTab(9), incognito: false, groupId: -1 }]);
+      await addCurrentTabToSession('sess-1');
+      query.mockResolvedValueOnce([{ ...makeTab(9), url, incognito: false, groupId: -1 }]);
+      await addCurrentTabToSession('sess-1');
+
+      const shown = storedTabs()[3];
+      const results = await Promise.allSettled([
+        removeTabFromSession('sess-1', 0, 3, shown),
+        removeTabFromSession('sess-1', 0, 3, shown),
+      ]);
+
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      expect(storedTabs().map((t) => t.url)).toEqual([
+        'https://1.example.com',
+        'https://2.example.com',
+        'https://3.example.com',
+        url,
+      ]);
+    });
   });
 
   describe('per-tab removal and editing', () => {

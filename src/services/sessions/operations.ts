@@ -225,6 +225,17 @@ async function changeSessionWindows(
 }
 
 /**
+ * Chrome's tab ID alone is not enough: "Add current tab" can save one browser tab
+ * more than once, so those copies carry a `savedId`. A capture never repeats an ID.
+ */
+function isSameSavedTab(tab: SessionTab, target: SessionTab | undefined): boolean {
+  if (!target || tab.savedId !== target.savedId) {
+    return false;
+  }
+  return tab.savedId !== undefined || (tab.id === target.id && tab.url === target.url);
+}
+
+/**
  * Change (or, by returning null, remove) one tab of a Session. An overlapping
  * change may have moved the tab by the time this one runs, so it is looked up
  * again instead of trusting its position. `shownTab` is the tab the user acted
@@ -241,15 +252,11 @@ async function changeTab(
     shownTab ?? (await getSession(sessionId))?.windows[windowIndex]?.tabs[tabIndex];
 
   return changeSessionWindows(sessionId, (windows) => {
-    const isTarget = (tab: SessionTab) => tab.id === target?.id && tab.url === target.url;
     const atPosition = windows[windowIndex]?.tabs[tabIndex];
-    const found =
-      atPosition && isTarget(atPosition)
-        ? atPosition
-        : (windows.flatMap((w) => w.tabs).find(isTarget) ??
-          // Its URL may have been edited in the meantime
-          (atPosition?.id === target?.id ? atPosition : undefined));
-    if (!found) {
+    const matches = windows.flatMap((w) => w.tabs).filter((tab) => isSameSavedTab(tab, target));
+    const found = matches.find((tab) => tab === atPosition) ?? matches[0];
+    // Without a match at its position, look-alikes cannot be told apart
+    if (!found || (found !== atPosition && matches.length > 1)) {
       throw new Error('Tab not found in session');
     }
 
@@ -284,6 +291,7 @@ export async function addCurrentTabToSession(sessionId: string): Promise<Session
   const tabGroupIdNone = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
   const newTab: SessionTab = {
     id: activeTab.id,
+    savedId: crypto.randomUUID(),
     index: 0,
     url: activeTab.url,
     title: activeTab.title,
