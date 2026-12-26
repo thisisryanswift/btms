@@ -7,6 +7,7 @@ import {
   updateSessionWithCurrentWindow,
   updateTabInSession,
 } from '../services/sessions/operations';
+import { getSessions } from '../lib/storage';
 import { SESSIONS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../lib/constants';
 import { DEFAULT_SETTINGS } from '../types/settings';
 import type { Session, SessionWindow } from '../types/session';
@@ -498,6 +499,7 @@ describe('session operations service', () => {
 
   describe('concurrent tab changes', () => {
     const makeTab = (id: number) => ({
+      savedId: `tab-${id}`,
       id,
       index: id - 1,
       url: `https://${id}.example.com`,
@@ -593,6 +595,85 @@ describe('session operations service', () => {
         'https://3.example.com',
         url,
       ]);
+    });
+  });
+
+  describe('Sessions stored before tabs had a savedId', () => {
+    const copy = {
+      id: 9,
+      index: 0,
+      url: 'https://copy.example.com',
+      title: 'Copy',
+      pinned: false,
+      active: false,
+    };
+
+    const storedTabs = () => (localStore[SESSIONS_STORAGE_KEY] as Session[])[0].windows[0].tabs;
+
+    beforeEach(() => {
+      localStore[SESSIONS_STORAGE_KEY] = [
+        {
+          id: 'legacy',
+          name: 'Legacy',
+          tags: [],
+          windows: [
+            {
+              id: 1,
+              focused: true,
+              incognito: false,
+              state: 'normal',
+              tabs: [copy, { ...copy, index: 1 }],
+            },
+          ],
+          tabCount: 2,
+          windowCount: 1,
+          createdAt: 1000,
+          updatedAt: 1000,
+        } satisfies Session,
+      ];
+    });
+
+    it('a repeated removal of the first of two identical copies spares the second', async () => {
+      // Two pages load the list, then both remove the first copy
+      const [pageA, pageB] = await Promise.all([getSessions(), getSessions()]);
+      const second = pageA[0].windows[0].tabs[1];
+
+      await removeTabFromSession('legacy', 0, 0, pageA[0].windows[0].tabs[0]);
+      await expect(
+        removeTabFromSession('legacy', 0, 0, pageB[0].windows[0].tabs[0])
+      ).rejects.toThrow(/not found/i);
+
+      expect(storedTabs()).toEqual([{ ...second, index: 0 }]);
+    });
+
+    it('does the same when the caller gives only positions', async () => {
+      const results = await Promise.allSettled([
+        removeTabFromSession('legacy', 0, 0),
+        removeTabFromSession('legacy', 0, 0),
+      ]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      expect(storedTabs()).toHaveLength(1);
+    });
+
+    it('refuses a tab that was read without an ID', async () => {
+      await expect(removeTabFromSession('legacy', 0, 0, copy)).rejects.toThrow(/not found/i);
+      expect(storedTabs()).toHaveLength(2);
+    });
+
+    it('gives each tab a lasting ID once, without marking the Session as changed', async () => {
+      const first = await getSessions();
+      const ids = first[0].windows[0].tabs.map((tab) => tab.savedId);
+      expect(new Set(ids).size).toBe(2);
+      expect(ids).not.toContain(undefined);
+      expect(first[0].updatedAt).toBe(1000);
+
+      expect(await getSessions()).toEqual(first);
+      expect(chrome.storage.local.set).toHaveBeenCalledTimes(1);
+    });
+
+    it('still lists Sessions when the IDs cannot be stored', async () => {
+      vi.mocked(chrome.storage.local.set).mockRejectedValue(new Error('Quota exceeded'));
+      await expect(getSessions()).resolves.toMatchObject([{ id: 'legacy', tabCount: 2 }]);
     });
   });
 

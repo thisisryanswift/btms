@@ -38,6 +38,7 @@ function createMockSession(overrides: Partial<Session> = {}): Session {
         tabs: [
           {
             id: 101,
+            savedId: 'tab-1',
             index: 0,
             url: 'https://example.com',
             title: 'Example',

@@ -50,16 +50,60 @@ async function updateList<T>(key: string, update: (items: T[]) => T[]): Promise<
 // Sessions CRUD (`sessions` key in chrome.storage.local)
 // ---------------------------------------------------------------------------
 
+/**
+ * Give every tab without a `savedId` one, so that it can be told apart from
+ * identical copies. Returns the same array if none is missing.
+ */
+function withSavedIds(sessions: Session[]): Session[] {
+  const isComplete = (session: Session) =>
+    session.windows.every((win) => win.tabs.every((tab) => tab.savedId));
+  if (sessions.every(isComplete)) {
+    return sessions;
+  }
+  return sessions.map((session) =>
+    isComplete(session)
+      ? session
+      : {
+          ...session,
+          windows: session.windows.map((win) => ({
+            ...win,
+            tabs: win.tabs.map((tab) =>
+              tab.savedId ? tab : { ...tab, savedId: crypto.randomUUID() }
+            ),
+          })),
+        }
+  );
+}
+
+/**
+ * Read all Sessions. Tabs saved by versions without `savedId` get one stored first,
+ * so every reader sees the same IDs.
+ */
 export async function getSessions(): Promise<Session[]> {
   const result = await chrome.storage.local.get(SESSIONS_STORAGE_KEY);
-  return (result[SESSIONS_STORAGE_KEY] as Session[] | undefined) || [];
+  const stored = (result[SESSIONS_STORAGE_KEY] as Session[] | undefined) || [];
+  if (withSavedIds(stored) === stored) {
+    return stored;
+  }
+
+  try {
+    let sessions = stored;
+    await updateSessions((latest) => (sessions = latest));
+    return sessions;
+  } catch (error) {
+    // Still readable; tabs without an ID just cannot be changed one by one
+    console.error('❌ Failed to store IDs for saved tabs:', error);
+    return stored;
+  }
 }
 
 /**
  * Change the Session list atomically. Return the same array to write nothing.
  */
 export async function updateSessions(update: (sessions: Session[]) => Session[]): Promise<void> {
-  await updateList(SESSIONS_STORAGE_KEY, update);
+  await updateList<Session>(SESSIONS_STORAGE_KEY, (stored) =>
+    withSavedIds(update(withSavedIds(stored)))
+  );
 }
 
 export async function saveSessions(sessions: Session[]): Promise<void> {

@@ -24,7 +24,6 @@ function sanitizeTab(rawTab: Record<string, unknown>, tabIndex: number): Session
 
   const sanitized: SessionTab = {
     id: typeof rawTab.id === 'number' && Number.isFinite(rawTab.id) ? rawTab.id : tabIndex + 1,
-    savedId: crypto.randomUUID(),
     index: tabIndex,
     url,
     title,

@@ -31,6 +31,7 @@ function makeSession(overrides: Partial<Session> = {}): Session {
         tabs: [
           {
             id: 101,
+            savedId: 'tab-1',
             index: 0,
             url: 'https://developer.chrome.com/docs',
             title: 'Chrome Docs',

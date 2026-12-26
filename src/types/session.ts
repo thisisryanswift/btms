@@ -1,7 +1,7 @@
 export interface SessionTab {
   /** Chrome's tab ID when saved. Not unique in a Session: see `savedId`. */
   id: number;
-  /** Identifies this saved copy; set where `id` may repeat within a Session */
+  /** Identifies this saved copy. Storage gives one to every tab of a Session. */
   savedId?: string;
   index: number;
   url: string;
