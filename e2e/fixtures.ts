@@ -43,7 +43,8 @@ export const test = base.extend<{ site: string; extension: Extension }>({
     const context = await chromium.launchPersistentContext('', {
       // The full browser: Playwright's default headless shell cannot load extensions
       channel: 'chromium',
-      headless: !process.env.HEADED,
+      // Tests act on several tabs at once, and a visible browser only renders one
+      headless: true,
       // Chromium crashes when a tab with an emulated viewport is discarded (Lazy Restore)
       viewport: null,
       args: [`--disable-extensions-except=${EXTENSION_DIR}`, `--load-extension=${EXTENSION_DIR}`],

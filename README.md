@@ -90,11 +90,8 @@ a Session, keeping private windows private, and waking a stopped service worker.
 seconds, uses a throwaway profile and needs no display or network. It is separate from `npm test`.
 
 ```bash
-npx playwright install chromium       # once, to download the browser
+npx playwright install chromium   # once, to download the browser
 npm run test:e2e
-
-HEADED=1 npm run test:e2e             # watch it run
-HEADED=1 xvfb-run -a npm run test:e2e # full browser UI on a machine without a display
 ```
 
 ## 📁 Project Structure
