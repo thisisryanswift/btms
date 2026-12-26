@@ -205,6 +205,29 @@ function matchOpenedTabs(openedTabs: chrome.tabs.Tab[], savedTabs: SessionTab[])
 }
 
 /**
+ * Without access Chrome still opens a private window but does not return it, so
+ * this has to be checked before opening one.
+ */
+async function assertIncognitoAccess(): Promise<void> {
+  if (!(await chrome.extension.isAllowedIncognitoAccess())) {
+    throw new Error('Private windows can only be restored when BTMS is allowed in Incognito');
+  }
+}
+
+/**
+ * Open one saved tab: in the background, or in a private window if it was
+ * private. As in `restorePrivateWindow`, tabs.create is not safe for those.
+ */
+export async function openSavedTab(url: string, incognito: boolean): Promise<void> {
+  if (incognito) {
+    await assertIncognitoAccess();
+    await chrome.windows.create({ url, incognito: true });
+  } else {
+    await chrome.tabs.create({ url, active: false });
+  }
+}
+
+/**
  * Reopen a private window as a private window, or fail. All tabs are opened by
  * windows.create: for URLs not allowed in private windows, tabs.create would
  * silently use a regular window.
@@ -213,11 +236,7 @@ async function restorePrivateWindow(
   win: SessionWindow,
   options: WindowRestoreOptions
 ): Promise<{ windowId: number; tabCount: number }> {
-  // Without access Chrome still opens a private window but does not return it,
-  // so this has to be checked first
-  if (!(await chrome.extension.isAllowedIncognitoAccess())) {
-    throw new Error('Private windows can only be restored when BTMS is allowed in Incognito');
-  }
+  await assertIncognitoAccess();
 
   const newWindow = await chrome.windows.create({
     url: win.tabs.map((tab) => tab.url),

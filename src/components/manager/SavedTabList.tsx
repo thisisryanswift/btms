@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { getErrorMessage } from '../../lib/errors';
+import { openSavedTab } from '../../services/sessions/restore';
 import type { SessionTab, SessionWindow } from '../../types/session';
 import { getTabGroupBadgeClass } from './tabGroupColors';
 import type { NotifyFn } from './Toast';
@@ -20,10 +21,11 @@ export function SavedTabList({
   showFlags = false,
   renderActions,
 }: SavedTabListProps) {
-  const handleOpenTab = async (tab: SessionTab) => {
+  const handleOpenTab = async (tab: SessionTab, incognito: boolean) => {
     try {
-      await chrome.tabs.create({ url: tab.url, active: false });
-      onNotify(`Opened "${tab.title || tab.url}" in a background tab.`, 'info');
+      await openSavedTab(tab.url, incognito);
+      const place = incognito ? 'private window' : 'background tab';
+      onNotify(`Opened "${tab.title || tab.url}" in a ${place}.`, 'info');
     } catch (error) {
       onNotify(`Failed to open tab: ${getErrorMessage(error)}`, 'error');
     }
@@ -94,7 +96,7 @@ export function SavedTabList({
                     <button
                       type="button"
                       aria-label={`Open tab ${tab.title || tab.url}`}
-                      onClick={() => handleOpenTab(tab)}
+                      onClick={() => handleOpenTab(tab, win.incognito)}
                       className="rounded px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
                     >
                       Open

@@ -66,6 +66,11 @@ const makeSession = (name: string, windows: { url: string; incognito: boolean }[
 const storeSession = (page: Page, session: Session) =>
   page.evaluate((value) => chrome.storage.local.set({ sessions: [value] }), session);
 
+const openTabFromManager = async (page: Page, title: string) => {
+  await page.getByRole('button', { name: /^Show Tabs/ }).click();
+  await page.getByRole('button', { name: `Open tab ${title}` }).click();
+};
+
 const restoreFromManager = (page: Page, name: string) =>
   page
     .getByRole('article')
@@ -172,6 +177,11 @@ test('private windows are never restored as regular ones without Incognito acces
   const opened = await newWindows(control, known);
   expect(urlsOf(opened)).toEqual([`${site}/regular`]);
   expect(opened[0].incognito).toBe(false);
+
+  // Nor does "Open" on the single tab
+  await openTabFromManager(control, privateUrl);
+  await expect(control.getByText(/^Failed to open tab: Private/)).toBeVisible();
+  expect(urlsOf(await newWindows(control, []))).not.toContain(privateUrl);
 });
 
 test('with Incognito access, private tabs are saved only when asked and stay private', async ({
@@ -208,6 +218,13 @@ test('with Incognito access, private tabs are saved only when asked and stay pri
   const opened = await newWindows(control, known);
   expect(opened).toMatchObject([{ incognito: true }]);
   expect(urlsOf(opened)).toEqual([privateUrl]);
+
+  const beforeOpen = await windowIds(control);
+  await openTabFromManager(control, privateUrl);
+  await expect(control.getByText(`Opened "${privateUrl}" in a private window.`)).toBeVisible();
+  const openedTab = await newWindows(control, beforeOpen);
+  expect(openedTab).toMatchObject([{ incognito: true }]);
+  expect(urlsOf(openedTab)).toEqual([privateUrl]);
 });
 
 test('a stopped service worker wakes up to track tabs and recover a closed window', async ({
