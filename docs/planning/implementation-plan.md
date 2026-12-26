@@ -1,5 +1,9 @@
 # BTMS - Detailed Implementation Plan
 
+> **Historical: written for v0.1.** v0.2 replaced auto-saved Sessions with separate
+> recovery Snapshots and reworked the settings. For current behavior see
+> [`GLOSSARY.md`](../../GLOSSARY.md) and [`docs/adr/`](../adr/).
+
 > Comprehensive breakdown for AI-assisted development
 > Goal: Make each task small and specific enough for a fast, less-capable model to execute
 

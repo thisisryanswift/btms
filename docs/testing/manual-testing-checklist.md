@@ -15,9 +15,9 @@
 - [ ] Icons display properly in extension toolbar
 - [ ] No console errors on initial load
 
-### ✅ **Popup Interface**
+### ✅ **Side Panel Interface**
 - [ ] Side Panel opens from the toolbar icon
-- [ ] Layout is responsive and fits within 800x600px limits
+- [ ] Layout is responsive and fits the Side Panel width
 - [ Loading states display during operations
 - [ ] Error messages show when appropriate
 - [ ] Dark mode toggle works (if implemented)
@@ -27,7 +27,7 @@
 ## 🗂️ **Session Management Tests**
 
 ### ✅ **Save Sessions**
-- [ ] "Save Current Session" button works
+- [ ] "Save" and "Save & Close" buttons work
 - [ ] Sessions capture all open tabs correctly
 - [ ] Multiple windows captured properly
 - [ ] Tab order and structure preserved
@@ -35,7 +35,7 @@
 - [ ] Manual naming option available
 
 ### ✅ **View & Manage Sessions**
-- [ ] "View Saved Sessions" opens modal
+- [ ] "Open Manager" opens the Manager in a tab
 - [ ] Session list displays all saved sessions
 - [ ] Session details expand/collapse correctly
 - [ ] Tab counts displayed accurately
@@ -76,42 +76,48 @@
 
 ---
 
-## ⏰ **Auto-save Tests**
+## ⏰ **Snapshot Tests**
 
-### ✅ **Auto-save Configuration**
-- [ ] Settings enable/disable auto-save
-- [ ] Interval settings work (1-60 minutes)
-- [ ] Maximum sessions limit enforced
-- [ Settings persist across browser restarts
+### ✅ **Snapshot Capture**
+- [ ] Periodic Snapshot taken at the configured interval
+- [ ] No periodic Snapshot when the open tabs have not changed
+- [ ] Closing a window creates a "Window Closed" Snapshot
+- [ ] Restarting Chrome creates a "Browser Startup" Snapshot of the previous run
+- [ ] Oldest Snapshots removed once the maximum is reached
+- [ ] Saved Sessions not affected by Snapshot cleanup
 
-### ✅ **Auto-save Behavior**
-- [ ] Sessions saved automatically at intervals
-- [ ] Auto-save triggered on browser close
-- [ ] Auto-saves marked properly in storage
-- [ ] Old auto-saves cleaned up automatically
-- [ ] Manual saves not affected by cleanup
+### ✅ **Snapshot Recovery**
+- [ ] Snapshots listed in the Manager, separate from Sessions
+- [ ] Restore reopens the Snapshot's windows and tabs
+- [ ] Promote to Session creates a saved Session
 
 ---
 
 ## ⚙️ **Settings & Configuration Tests**
 
 ### ✅ **General Settings**
-- [ ] Theme toggle (light/dark/system)
-- [ ] Language selection works
-- [ ] Settings persist correctly
+- [ ] Theme (light/dark/system)
+- [ ] Default capture scope (current window/all windows)
+- [ ] Lazy Restore toggle
+- [ ] Restore Tab Groups toggle
+- [ ] Settings persist across browser restarts
 - [ ] Reset to defaults works
 
 ### ✅ **AI Settings**
-- [ ] Auto-naming toggle
-- [ ] Summaries toggle
-- [ ] Provider selection (Chrome/OpenAI/Fallback)
-- [ ] Settings sync properly
+- [ ] Automatic AI Enrichment toggle
+- [ ] Provider selection (Chrome Built-in/Local OpenAI-compatible/Rule-based)
+- [ ] Local endpoint host permission and connection test
 
-### ✅ **Auto-save Settings**
+### ✅ **Snapshot Settings**
 - [ ] Enable/disable toggle
 - [ ] Interval slider (1-60 minutes)
-- [ ] Maximum auto-saves setting
+- [ ] Maximum Snapshots slider (5-100)
 - [ ] Changes apply immediately
+
+### ✅ **Privacy Settings**
+- [ ] Incognito windows and tabs only saved with "Include Incognito Windows" on
+- [ ] "Add current tab" never puts a private tab in a regular saved window
+- [ ] Excluded URLs left out of Sessions and Snapshots
 
 ---
 

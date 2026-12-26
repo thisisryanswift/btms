@@ -1,5 +1,9 @@
 # BTMS vs Tab Session Manager - Feature Parity Analysis
 
+> **Historical: written for v0.1.** v0.2 replaced auto-saved Sessions with separate
+> recovery Snapshots and reworked the settings. For current behavior see
+> [`GLOSSARY.md`](../../GLOSSARY.md) and [`docs/adr/`](../adr/).
+
 ## Summary
 
 BTMS has **~60% feature parity** with Tab Session Manager on core functionality, but with **AI advantages** that TSM lacks entirely.

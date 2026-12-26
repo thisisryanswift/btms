@@ -27,11 +27,13 @@ BTMS is a modern, AI-powered browser extension that makes managing browser sessi
 - **Rule-based Fallback** - Works even when AI isn't available
 
 ### Additional Features
-- **Auto-save** - Automatic periodic saves with configurable intervals
-- **Startup Autosave** - Capture browser state when Chrome launches
-- **Browser Close Detection** - Auto-saves when closing Chrome
+- **Snapshots** - Automatic recovery copies of your open tabs, kept separate from your saved Sessions:
+  - periodically (every 15 minutes by default), skipped when nothing changed
+  - when a window closes
+  - when Chrome starts, covering whatever was open when it last quit or crashed
+- **Snapshot Limit** - Only the newest Snapshots are kept (20 by default); promote one to a Session to keep it
 - **Import/Export** - Backup and restore sessions as JSON files
-- **Settings Page** - Full preferences UI (theme, AI options, auto-save config)
+- **Manager** - Full-tab view of Sessions, Snapshots, and Settings (theme, capture and restore, AI, Snapshots, privacy)
 - **Dark Mode** - Full dark mode support throughout
 
 
@@ -91,13 +93,11 @@ btms/                          # Project root (flat WXT structure)
 │   └── background.ts          # Service worker for Snapshots
 ├── src/
 │   ├── components/            # React components
-│   │   ├── SidePanelApp.tsx   # Main UI
-│   │   ├── SessionList.tsx
-│   │   ├── SessionItem.tsx
-│   │   └── OptionsApp.tsx
+│   │   ├── SidePanelApp.tsx   # Side Panel
+│   │   └── manager/           # Manager: Sessions, Snapshots, Settings tabs
 │   ├── hooks/                 # TanStack Query hooks
 │   ├── lib/                   # Shared utilities
-│   ├── services/              # AI, Import/Export, Settings
+│   ├── services/              # AI, Sessions, Snapshot recovery, Import/Export, Settings
 │   ├── types/                 # TypeScript types
 │   ├── test/                  # Test setup and mocks
 │   └── tests/                 # Tests
@@ -118,7 +118,7 @@ btms/                          # Project root (flat WXT structure)
 | **Testing** | Vitest + Testing Library |
 | **Primary AI** | Chrome Built-in AI (Gemini Nano) |
 | **Fallback AI** | Rule-based service |
-| **Storage** | `chrome.storage.local` (sessions), `chrome.storage.sync` (settings) |
+| **Storage** | `chrome.storage.local` (Sessions, Snapshots, Live State), `chrome.storage.sync` (settings) |
 
 ## 🧠 Chrome Built-in AI
 
@@ -166,7 +166,8 @@ See `docs/guides/chrome-ai-setup-linux.md` for detailed platform-specific instru
 
 ## 📋 Documentation
 
-- [Implementation Plan](docs/planning/implementation-plan.md) - All 11 EPICs and tasks
+- [Glossary](GLOSSARY.md) and [decision records](docs/adr/) - How v0.2 works
+- [Implementation Plan](docs/planning/implementation-plan.md) - Original v0.1 plan (historical)
 - [Chrome AI Setup](docs/guides/chrome-ai-setup-linux.md) - Enable Chrome Built-in AI
 - [Chrome AI Usage](docs/guides/chrome-ai-usage.md) - API patterns and examples
 - [Tab Session Manager Analysis](docs/research/01-tab-session-manager-analysis.md) - Inspiration

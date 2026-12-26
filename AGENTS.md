@@ -106,8 +106,8 @@ btms/                            # Project root (flat WXT structure)
 3. **Settings types are nested**:
    ```typescript
    settings.appearance.theme    // NOT settings.theme
-   settings.ai.autoNaming       // NOT settings.aiNaming
-   settings.autoSave.enabled    // NOT settings.autoSaveEnabled
+   settings.ai.autoEnrich       // NOT settings.autoEnrich
+   settings.snapshots.enabled   // NOT settings.snapshotsEnabled
    ```
 4. **Chrome Built-in AI**: Use the `LanguageModel` global (not `ai.languageModel`), and specify `expectedInputLanguages` / `expectedOutputLanguages`.
 5. **MV3 Permissions**: Keep `permissions` minimal (`tabs`, `storage`, `tabGroups`, `sidePanel`, `alarms`) and use `optional_host_permissions` for local/custom AI endpoints.

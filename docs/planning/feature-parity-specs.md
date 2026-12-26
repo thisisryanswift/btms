@@ -1,5 +1,9 @@
 # BTMS Feature Parity - Detailed Specs
 
+> **Historical: written for v0.1.** v0.2 replaced auto-saved Sessions with separate
+> recovery Snapshots and reworked the settings. For current behavior see
+> [`GLOSSARY.md`](../../GLOSSARY.md) and [`docs/adr/`](../adr/).
+
 > For handoff to implementation agent
 > Created: 2025-12-23
 
