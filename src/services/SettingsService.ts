@@ -272,13 +272,24 @@ export class SettingsService {
   }
 
   /**
-   * Merge stored settings over the defaults. A bad limit must not reach Snapshot
-   * pruning, where a fractional maxSnapshots would delete every Snapshot.
+   * Merge stored settings over the defaults, ignoring keys that no longer exist.
+   * A bad limit must not reach Snapshot pruning, where a fractional maxSnapshots
+   * would delete every Snapshot, and a removed choice (such as v0.1's "openai"
+   * provider) must not reach code that only knows the current ones.
    */
   private mergeStoredSettings(stored: unknown): BTMSSettings {
     const settings = this.deepMerge(cloneDefaults(), stored);
     for (const key of findInvalidLimits(settings.snapshots)) {
       settings.snapshots[key] = DEFAULT_SETTINGS.snapshots[key];
+    }
+    if (!VALID_THEMES.has(settings.appearance.theme)) {
+      settings.appearance.theme = DEFAULT_SETTINGS.appearance.theme;
+    }
+    if (!VALID_CAPTURE_SCOPES.has(settings.capture.defaultScope)) {
+      settings.capture.defaultScope = DEFAULT_SETTINGS.capture.defaultScope;
+    }
+    if (!VALID_AI_PROVIDERS.has(settings.ai.provider)) {
+      settings.ai.provider = DEFAULT_SETTINGS.ai.provider;
     }
     return settings;
   }

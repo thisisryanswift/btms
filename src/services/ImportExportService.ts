@@ -321,19 +321,4 @@ export class ImportExportService {
         areWindowSetsEqual(existing.windows, newSession.windows)
     );
   }
-
-  /**
-   * Get import/export statistics
-   */
-  async getStatistics(): Promise<{
-    totalSessions: number;
-    totalTabs: number;
-  }> {
-    const sessions = await getSessions();
-
-    return {
-      totalSessions: sessions.length,
-      totalTabs: sessions.reduce((sum, s) => sum + s.tabCount, 0),
-    };
-  }
 }

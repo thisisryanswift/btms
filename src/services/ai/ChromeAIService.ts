@@ -337,18 +337,6 @@ export class ChromeAIService {
   }
 
   /**
-   * Get model usage statistics
-   */
-  getUsageStats(): { inputUsage: number; inputQuota: number } | null {
-    if (!this.model) return null;
-
-    return {
-      inputUsage: this.model.inputUsage,
-      inputQuota: this.model.inputQuota,
-    };
-  }
-
-  /**
    * Cleanup resources
    */
   destroy(): void {
@@ -358,24 +346,6 @@ export class ChromeAIService {
     }
     this.isInitialized = false;
     this.initializationPromise = null;
-  }
-
-  /**
-   * Clear cache
-   */
-  clearCache(): void {
-    this.sessionCache.clear();
-  }
-
-  /**
-   * Get cache statistics
-   */
-  getCacheStats(): { size: number; maxSize: number; ttlMinutes: number } {
-    return {
-      size: this.sessionCache.size,
-      maxSize: this.cacheMaxSize,
-      ttlMinutes: this.cacheTTL / (60 * 1000),
-    };
   }
 
   // Private cache helpers

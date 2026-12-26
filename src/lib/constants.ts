@@ -18,10 +18,6 @@ export const SETTINGS_STORAGE_KEY = 'btms_settings';
 /** Centralized React Query cache keys */
 export const QUERY_KEYS = {
   sessions: ['sessions'] as const,
-  sessionsById: (id: string) => ['sessions', id] as const,
-  sessionStats: ['sessions', 'stats'] as const,
   snapshots: ['snapshots'] as const,
-  snapshotById: (id: string) => ['snapshots', id] as const,
-  liveState: ['live_state'] as const,
   settings: ['settings'] as const,
 } as const;

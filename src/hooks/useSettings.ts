@@ -23,14 +23,6 @@ export function useSettings() {
   });
 }
 
-export function useSetting<K extends keyof BTMSSettings>(key: K) {
-  const settingsQuery = useSettings();
-  return {
-    ...settingsQuery,
-    data: settingsQuery.data?.[key],
-  };
-}
-
 // Write hooks
 export function useUpdateSettings() {
   const queryClient = useQueryClient();

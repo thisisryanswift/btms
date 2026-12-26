@@ -45,34 +45,6 @@ export function useSaveAndCloseSession() {
   });
 }
 
-/**
- * Backward-compatible alias for saving the current session without blocking on AI.
- */
-export function useCaptureCurrentSession() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: (
-      options: SaveSessionOptions & {
-        activeOnly?: boolean;
-        useAINaming?: boolean;
-      } = {}
-    ) =>
-      saveSession({
-        name: options.name,
-        scope: options.scope,
-        tags: options.tags,
-        onSaved: options.onSaved,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
-    },
-    onError: (error) => {
-      console.error('❌ Failed to capture session:', error);
-    },
-  });
-}
-
 export function useUpdateSession() {
   const queryClient = useQueryClient();
 

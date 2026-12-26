@@ -16,17 +16,6 @@ async function getAllSessionsFromStorage(): Promise<Session[]> {
   }
 }
 
-async function getStatsFromStorage(): Promise<{ count: number; totalTabs: number }> {
-  try {
-    const sessions = await getAllSessionsFromStorage();
-    const totalTabs = sessions.reduce((sum, s) => sum + (s.tabCount || 0), 0);
-    return { count: sessions.length, totalTabs };
-  } catch (error) {
-    console.error('Failed to get stats:', error);
-    return { count: 0, totalTabs: 0 };
-  }
-}
-
 function useSessionsStorageSync(): void {
   const queryClient = useQueryClient();
 
@@ -58,22 +47,10 @@ export function useSessions() {
   });
 }
 
-// Session Stats
-export function useSessionStats() {
-  useSessionsStorageSync();
-
-  return useQuery({
-    queryKey: QUERY_KEYS.sessionStats,
-    queryFn: getStatsFromStorage,
-    staleTime: 1 * 60 * 1000, // 1 minute
-  });
-}
-
 // Re-export session mutation hooks for convenient single-import usage
 export {
   useSaveSession,
   useSaveAndCloseSession,
-  useCaptureCurrentSession,
   useUpdateSession,
   useUpdateSessionWithCurrentWindow,
   useAddCurrentTabToSession,

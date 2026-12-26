@@ -93,6 +93,41 @@ describe('SettingsService', () => {
       expect((settings.appearance as any).language).toBeUndefined();
     });
 
+    it('loads a full v0.1 settings object: keeps what still exists, ignores everything removed', async () => {
+      syncStore[SETTINGS_STORAGE_KEY] = {
+        appearance: { theme: 'dark', language: 'en' },
+        ai: { autoNaming: true, summaries: true, tags: true, provider: 'openai' },
+        autoSave: { enabled: true, intervalMinutes: 30, maxSessions: 10, saveOnStartup: true },
+        session: { retentionDays: 30, cleanupEnabled: true, lazyLoadTabs: false },
+        ui: { showTabCount: true, showWindowCount: true, compactView: false },
+        privacy: { saveIncognito: true, trackStats: true, excludeUrls: ['*://intranet/*'] },
+      };
+
+      const expected = {
+        ...DEFAULT_SETTINGS,
+        appearance: { theme: 'dark' },
+        privacy: { saveIncognito: true, excludeUrls: ['*://intranet/*'] },
+      };
+      await expect(service.getSettings()).resolves.toEqual(expected);
+
+      // The next save drops the leftovers from storage
+      await service.updateSettings({});
+      expect(syncStore[SETTINGS_STORAGE_KEY]).toEqual(expected);
+    });
+
+    it('replaces stored choices that no longer exist with the default', async () => {
+      syncStore[SETTINGS_STORAGE_KEY] = {
+        appearance: { theme: 'sepia' },
+        capture: { defaultScope: 'tab' },
+        ai: { provider: 'openai', autoEnrich: false },
+      };
+
+      const settings = await service.getSettings();
+      expect(settings.appearance.theme).toBe(DEFAULT_SETTINGS.appearance.theme);
+      expect(settings.capture.defaultScope).toBe(DEFAULT_SETTINGS.capture.defaultScope);
+      expect(settings.ai).toEqual({ ...DEFAULT_SETTINGS.ai, autoEnrich: false });
+    });
+
     it('returns a fresh clone of DEFAULT_SETTINGS on storage failure', async () => {
       vi.mocked(chrome.storage.sync.get).mockRejectedValueOnce(new Error('Storage error'));
 
