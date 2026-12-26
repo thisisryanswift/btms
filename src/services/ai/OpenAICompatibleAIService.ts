@@ -1,15 +1,7 @@
-import type { SessionTab } from '../../types/session';
 import type { BTMSSettings } from '../../types/settings';
 import { SettingsService } from '../SettingsService';
-import {
-  buildSessionNamePrompt,
-  buildSessionSummaryPrompt,
-  buildSessionTagsPrompt,
-  cleanSessionName,
-  cleanSessionSummary,
-  cleanSessionTags,
-  extractRelevantTabInfo,
-} from './prompts';
+import { withTimeout } from '../../lib/timeout';
+import { PromptAIProvider } from './SessionAIProvider';
 
 export type LocalEndpointConfig = BTMSSettings['ai']['localEndpoint'];
 
@@ -80,10 +72,12 @@ interface ChatCompletionsResponse {
  * Service for local/custom OpenAI-compatible inference endpoints (Ollama, llama.cpp, LM Studio).
  * Uses `optional_host_permissions` (`chrome.permissions`) before making network requests.
  */
-export class OpenAICompatibleAIService {
+export class OpenAICompatibleAIService extends PromptAIProvider {
   private static instance: OpenAICompatibleAIService;
 
-  private constructor() {}
+  private constructor() {
+    super();
+  }
 
   static getInstance(): OpenAICompatibleAIService {
     if (!OpenAICompatibleAIService.instance) {
@@ -207,81 +201,6 @@ export class OpenAICompatibleAIService {
     }
   }
 
-  async generateSessionName(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    name?: string;
-    error?: string;
-  }> {
-    const tabInfo = extractRelevantTabInfo(tabs, 10);
-    if (tabInfo.length === 0) {
-      return { success: false, error: 'No relevant tabs to analyze' };
-    }
-
-    try {
-      const content = await this.runPrompt(buildSessionNamePrompt(tabInfo));
-      const name = cleanSessionName(content);
-      if (!name) {
-        return { success: false, error: 'Empty or invalid response for session name' };
-      }
-      return { success: true, name };
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
-  async generateSessionSummary(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    summary?: string;
-    error?: string;
-  }> {
-    const tabInfo = extractRelevantTabInfo(tabs, 20);
-    if (tabInfo.length === 0) {
-      return { success: false, error: 'No relevant tabs to analyze' };
-    }
-
-    try {
-      const content = await this.runPrompt(buildSessionSummaryPrompt(tabInfo));
-      const summary = cleanSessionSummary(content);
-      if (!summary) {
-        return { success: false, error: 'Empty or invalid response for session summary' };
-      }
-      return { success: true, summary };
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
-  async generateSessionTags(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    tags?: string[];
-    error?: string;
-  }> {
-    const tabInfo = extractRelevantTabInfo(tabs, 10);
-    if (tabInfo.length === 0) {
-      return { success: false, error: 'No relevant tabs to analyze' };
-    }
-
-    try {
-      const content = await this.runPrompt(buildSessionTagsPrompt(tabInfo));
-      const tags = cleanSessionTags(content);
-      if (tags.length === 0) {
-        return { success: false, error: 'Empty or invalid response for session tags' };
-      }
-      return { success: true, tags };
-    } catch (error) {
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
-  }
-
   // Private helpers
 
   private async resolveConfig(
@@ -307,7 +226,7 @@ export class OpenAICompatibleAIService {
     return null;
   }
 
-  private async runPrompt(prompt: string): Promise<string> {
+  protected async runPrompt(prompt: string): Promise<string> {
     const config = await this.resolveConfig();
     const validationError = this.validateConfig(config);
     if (validationError) {
@@ -346,15 +265,12 @@ export class OpenAICompatibleAIService {
       body.max_tokens = options.maxTokens;
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs);
-
-    try {
+    return withTimeout(options.timeoutMs, async (signal) => {
       const response = await fetch(endpointUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal,
       });
 
       if (!response.ok) {
@@ -371,8 +287,6 @@ export class OpenAICompatibleAIService {
       }
 
       return content;
-    } finally {
-      clearTimeout(timeoutId);
-    }
+    });
   }
 }

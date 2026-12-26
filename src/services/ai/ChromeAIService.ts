@@ -4,18 +4,11 @@ import type {
   LanguageModelAvailability,
 } from '../../types/chrome-ai';
 import type { SessionTab } from '../../types/session';
-import {
-  buildSessionNamePrompt,
-  buildSessionSummaryPrompt,
-  buildSessionTagsPrompt,
-  cleanSessionName,
-  cleanSessionSummary,
-  cleanSessionTags,
-  extractRelevantTabInfo,
-} from './prompts';
+import { withTimeout } from '../../lib/timeout';
+import { PromptAIProvider, type AIResult, type EnrichmentField } from './SessionAIProvider';
 
-interface CacheEntry<T> {
-  data: T;
+interface CacheEntry {
+  data: AIResult<EnrichmentField>;
   timestamp: number;
 }
 
@@ -33,7 +26,7 @@ const DEFAULT_CREATE_OPTIONS: LanguageModelCreateOptions = {
  * Uses stateless per-request sessions (cloned from a clean base session or created fresh and destroyed)
  * so unrelated prompts never bleed context or overflow quota.
  */
-export class ChromeAIService {
+export class ChromeAIService extends PromptAIProvider {
   private static instance: ChromeAIService;
   private model: LanguageModelSession | null = null;
   private isInitialized = false;
@@ -43,11 +36,13 @@ export class ChromeAIService {
     error?: string;
   }> | null = null;
   private createOptions: LanguageModelCreateOptions = DEFAULT_CREATE_OPTIONS;
-  private sessionCache = new Map<string, CacheEntry<unknown>>();
+  private sessionCache = new Map<string, CacheEntry>();
   private cacheMaxSize = 50;
   private cacheTTL = 5 * 60 * 1000; // 5 minutes
 
-  private constructor() {}
+  private constructor() {
+    super();
+  }
 
   static getInstance(): ChromeAIService {
     if (!ChromeAIService.instance) {
@@ -159,7 +154,7 @@ export class ChromeAIService {
    * and always destroy it afterward to prevent multi-turn context accumulation.
    * Aborts if the model does not answer in time, so callers can use the fallback.
    */
-  private async executeIsolatedPrompt(prompt: string): Promise<string> {
+  protected async runPrompt(prompt: string): Promise<string> {
     if (!this.model) {
       const initResult = await this.initialize();
       if (!initResult.success || !initResult.model) {
@@ -173,167 +168,35 @@ export class ChromeAIService {
         ? await baseSession.clone()
         : await LanguageModel.create(this.createOptions);
 
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new Error('Chrome AI did not respond in time')),
-      PROMPT_TIMEOUT_MS
-    );
     try {
-      return await isolatedSession.prompt(prompt, { signal: controller.signal });
+      return await withTimeout(
+        PROMPT_TIMEOUT_MS,
+        (signal) => isolatedSession.prompt(prompt, { signal }),
+        new Error('Chrome AI did not respond in time')
+      );
     } finally {
-      clearTimeout(timer);
       isolatedSession.destroy();
     }
   }
 
   /**
-   * Generate a name for a session based on its tabs
+   * Reuse a recent answer for the same tabs instead of prompting again
    */
-  async generateSessionName(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    name?: string;
-    error?: string;
-  }> {
-    const tabInfo = extractRelevantTabInfo(tabs, 10);
-    if (tabInfo.length === 0) {
-      return {
-        success: false,
-        error: 'No relevant tabs to analyze',
-      };
+  protected async generate<F extends EnrichmentField>(
+    field: F,
+    tabs: SessionTab[]
+  ): Promise<AIResult<F>> {
+    const key = JSON.stringify([field, tabs.map((tab) => [tab.title, tab.url])]);
+    const cached = this.getCachedResult(key);
+    if (cached) {
+      return cached as AIResult<F>;
     }
 
-    const cacheKey = this.generateCacheKey('sessionName', tabInfo);
-    const cachedResult = this.getCachedResult<{
-      success: boolean;
-      name?: string;
-      error?: string;
-    }>(cacheKey);
-    if (cachedResult) {
-      return cachedResult;
+    const result = await super.generate(field, tabs);
+    if (result.success) {
+      this.setCachedResult(key, result);
     }
-
-    try {
-      const prompt = buildSessionNamePrompt(tabInfo);
-      const response = await this.executeIsolatedPrompt(prompt);
-      const name = cleanSessionName(response);
-
-      if (!name) {
-        return {
-          success: false,
-          error: 'Empty or invalid AI response for session name',
-        };
-      }
-
-      const result = { success: true, name };
-      this.setCachedResult(cacheKey, result);
-      return result;
-    } catch (error) {
-      console.error('❌ Failed to generate session name:', error);
-      return {
-        success: false,
-        error: `Name generation failed: ${error}`,
-      };
-    }
-  }
-
-  /**
-   * Generate a summary for a session
-   */
-  async generateSessionSummary(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    summary?: string;
-    error?: string;
-  }> {
-    const tabData = extractRelevantTabInfo(tabs, 20);
-    if (tabData.length === 0) {
-      return {
-        success: false,
-        error: 'No relevant tabs to analyze',
-      };
-    }
-
-    const cacheKey = this.generateCacheKey('sessionSummary', tabData);
-    const cachedResult = this.getCachedResult<{
-      success: boolean;
-      summary?: string;
-      error?: string;
-    }>(cacheKey);
-    if (cachedResult) {
-      return cachedResult;
-    }
-
-    try {
-      const prompt = buildSessionSummaryPrompt(tabData);
-      const response = await this.executeIsolatedPrompt(prompt);
-      const summary = cleanSessionSummary(response);
-
-      if (!summary) {
-        return {
-          success: false,
-          error: 'Empty or invalid AI response for session summary',
-        };
-      }
-
-      const result = { success: true, summary };
-      this.setCachedResult(cacheKey, result);
-      return result;
-    } catch (error) {
-      console.error('❌ Failed to generate session summary:', error);
-      return {
-        success: false,
-        error: `Summary generation failed: ${error}`,
-      };
-    }
-  }
-
-  /**
-   * Generate suggested tags for a session
-   */
-  async generateSessionTags(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    tags?: string[];
-    error?: string;
-  }> {
-    const tabData = extractRelevantTabInfo(tabs, 10);
-    if (tabData.length === 0) {
-      return {
-        success: false,
-        error: 'No relevant tabs to analyze',
-      };
-    }
-
-    const cacheKey = this.generateCacheKey('sessionTags', tabData);
-    const cachedResult = this.getCachedResult<{
-      success: boolean;
-      tags?: string[];
-      error?: string;
-    }>(cacheKey);
-    if (cachedResult) {
-      return cachedResult;
-    }
-
-    try {
-      const prompt = buildSessionTagsPrompt(tabData);
-      const response = await this.executeIsolatedPrompt(prompt);
-      const tags = cleanSessionTags(response);
-
-      if (tags.length === 0) {
-        return {
-          success: false,
-          error: 'Empty or invalid AI response for session tags',
-        };
-      }
-
-      const result = { success: true, tags };
-      this.setCachedResult(cacheKey, result);
-      return result;
-    } catch (error) {
-      console.error('❌ Failed to generate session tags:', error);
-      return {
-        success: false,
-        error: `Tags generation failed: ${error}`,
-      };
-    }
+    return result;
   }
 
   /**
@@ -350,22 +213,7 @@ export class ChromeAIService {
 
   // Private cache helpers
 
-  private generateCacheKey(type: string, data: unknown): string {
-    const hash = this.simpleHash(JSON.stringify({ type, data }));
-    return `${type}_${hash}`;
-  }
-
-  private simpleHash(str: string): string {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      const char = str.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash;
-    }
-    return Math.abs(hash).toString(36);
-  }
-
-  private getCachedResult<T>(key: string): T | null {
+  private getCachedResult(key: string): CacheEntry['data'] | null {
     const cached = this.sessionCache.get(key);
     if (!cached) return null;
 
@@ -374,10 +222,10 @@ export class ChromeAIService {
       return null;
     }
 
-    return cached.data as T;
+    return cached.data;
   }
 
-  private setCachedResult<T>(key: string, data: T): void {
+  private setCachedResult(key: string, data: CacheEntry['data']): void {
     if (this.sessionCache.size >= this.cacheMaxSize) {
       const oldestKey = this.sessionCache.keys().next().value;
       if (oldestKey) {

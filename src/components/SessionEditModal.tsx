@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { Modal } from './Modal';
 import type { Session, SessionTab } from '../types/session';
 import { useAIGeneration } from '../hooks/useAI';
+import { parseTags } from '../lib/tags';
 
 export interface SessionEditModalProps {
     isOpen: boolean;
@@ -80,27 +81,23 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         }
     }, [isOpen, session]);
 
-    const handleGenerateName = async () => {
-        if (allTabs.length === 0) {
-            setError('No tabs available to analyze');
-            return;
-        }
-        setError(null);
-        const version = formVersion.current;
-        try {
-            const result = await generateName.mutateAsync(allTabs);
-            if (version !== formVersion.current) return;
-            if (result.success && result.name) {
-                setName(result.name);
-            } else {
-                setError(result.error || 'Failed to generate name');
-            }
-        } catch {
-            if (version === formVersion.current) setError('AI generation failed. Please try again.');
-        }
+    // Each one resolves to a function that puts the result in the form
+    const generators = {
+        name: async () => {
+            const { name } = await generateName.mutateAsync(allTabs);
+            return () => setName(name);
+        },
+        summary: async () => {
+            const { summary } = await generateSummary.mutateAsync(allTabs);
+            return () => setSummary(summary);
+        },
+        tags: async () => {
+            const { tags } = await generateTags.mutateAsync(allTabs);
+            return () => setTagsString((current) => [...new Set([...parseTags(current), ...tags])].join(', '));
+        },
     };
 
-    const handleGenerateSummary = async () => {
+    const handleGenerate = async (...fields: (keyof typeof generators)[]) => {
         if (allTabs.length === 0) {
             setError('No tabs available to analyze');
             return;
@@ -108,75 +105,9 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
         setError(null);
         const version = formVersion.current;
         try {
-            const result = await generateSummary.mutateAsync(allTabs);
+            const applyResults = await Promise.all(fields.map((field) => generators[field]()));
             if (version !== formVersion.current) return;
-            if (result.success && result.summary) {
-                setSummary(result.summary);
-            } else {
-                setError(result.error || 'Failed to generate summary');
-            }
-        } catch {
-            if (version === formVersion.current) setError('AI generation failed. Please try again.');
-        }
-    };
-
-    const handleGenerateTags = async () => {
-        if (allTabs.length === 0) {
-            setError('No tabs available to analyze');
-            return;
-        }
-        setError(null);
-        const version = formVersion.current;
-        try {
-            const result = await generateTags.mutateAsync(allTabs);
-            if (version !== formVersion.current) return;
-            if (result.success && result.tags) {
-                const existingTags = tagsString.split(',').map(t => t.trim()).filter(Boolean);
-                const mergedTags = [...new Set([...existingTags, ...result.tags])];
-                setTagsString(mergedTags.join(', '));
-            } else {
-                setError(result.error || 'Failed to generate tags');
-            }
-        } catch {
-            if (version === formVersion.current) setError('AI generation failed. Please try again.');
-        }
-    };
-
-    const handleGenerateAll = async () => {
-        if (allTabs.length === 0) {
-            setError('No tabs available to analyze');
-            return;
-        }
-        setError(null);
-        const version = formVersion.current;
-        try {
-            const [nameResult, summaryResult, tagsResult] = await Promise.all([
-                generateName.mutateAsync(allTabs),
-                generateSummary.mutateAsync(allTabs),
-                generateTags.mutateAsync(allTabs)
-            ]);
-            if (version !== formVersion.current) return;
-
-            if (nameResult.success && nameResult.name) {
-                setName(nameResult.name);
-            }
-            if (summaryResult.success && summaryResult.summary) {
-                setSummary(summaryResult.summary);
-            }
-            if (tagsResult.success && tagsResult.tags) {
-                const existingTags = tagsString.split(',').map(t => t.trim()).filter(Boolean);
-                const mergedTags = [...new Set([...existingTags, ...tagsResult.tags])];
-                setTagsString(mergedTags.join(', '));
-            }
-
-            const failures = [];
-            if (!nameResult.success) failures.push('name');
-            if (!summaryResult.success) failures.push('summary');
-            if (!tagsResult.success) failures.push('tags');
-
-            if (failures.length > 0) {
-                setError(`Failed to generate: ${failures.join(', ')}`);
-            }
+            applyResults.forEach((apply) => apply());
         } catch {
             if (version === formVersion.current) setError('AI generation failed. Please try again.');
         }
@@ -185,15 +116,10 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
     const handleSave = () => {
         if (!session) return;
 
-        const tags = tagsString
-            .split(',')
-            .map(t => t.trim())
-            .filter(t => t !== '');
-
         onSave(session.id, {
             name: name.trim(),
             summary: summary.trim() || undefined,
-            tags
+            tags: parseTags(tagsString)
         });
         onClose();
     };
@@ -235,7 +161,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                 <div className="flex justify-end">
                     <button
                         type="button"
-                        onClick={handleGenerateAll}
+                        onClick={() => handleGenerate('name', 'summary', 'tags')}
                         disabled={isGenerating || hasNoTabs}
                         className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-300 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed border border-purple-200 dark:border-purple-800"
                     >
@@ -250,7 +176,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                             Session Name
                         </label>
                         <AIGenerateButton
-                            onClick={handleGenerateName}
+                            onClick={() => handleGenerate('name')}
                             isLoading={generateName.isPending}
                             disabled={hasNoTabs}
                             title="Generate name with AI"
@@ -272,7 +198,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                             Summary (optional)
                         </label>
                         <AIGenerateButton
-                            onClick={handleGenerateSummary}
+                            onClick={() => handleGenerate('summary')}
                             isLoading={generateSummary.isPending}
                             disabled={hasNoTabs}
                             title="Generate summary with AI"
@@ -294,7 +220,7 @@ export function SessionEditModal({ isOpen, onClose, onSave, session }: SessionEd
                             Tags (comma separated)
                         </label>
                         <AIGenerateButton
-                            onClick={handleGenerateTags}
+                            onClick={() => handleGenerate('tags')}
                             isLoading={generateTags.isPending}
                             disabled={hasNoTabs}
                             title="Generate tags with AI"

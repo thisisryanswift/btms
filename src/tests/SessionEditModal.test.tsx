@@ -219,7 +219,7 @@ describe('SessionEditModal', () => {
   });
 
   it('does not write a late AI result into another session', async () => {
-    let finish!: (value: { success: true; name: string }) => void;
+    let finish!: (value: { success: true; name: string; aiType: 'chrome' }) => void;
     const spy = vi
       .spyOn(AIService.getInstance(), 'generateSessionName')
       .mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -235,7 +235,7 @@ describe('SessionEditModal', () => {
     await waitFor(() => expect(finish).toBeDefined());
 
     rerender(modal({ ...sampleSession, id: 'session-2', name: 'Other Session' }));
-    await act(async () => { finish({ success: true, name: 'Name for session 1' }); });
+    await act(async () => { finish({ success: true, name: 'Name for session 1', aiType: 'chrome' }); });
     await waitFor(() => expect(screen.getByTitle('Generate name with AI')).toBeEnabled());
 
     expect(screen.getByLabelText('Session Name')).toHaveValue('Other Session');

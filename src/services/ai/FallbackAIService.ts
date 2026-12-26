@@ -1,4 +1,12 @@
 import type { SessionTab } from '../../types/session';
+import { filterRelevantTabs, getMostCommon } from './prompts';
+import {
+  succeed,
+  type AIResult,
+  type EnrichmentField,
+  type EnrichmentFields,
+  type SessionAIProvider,
+} from './SessionAIProvider';
 
 const MULTI_PART_TLDS = new Set([
   'co.uk',
@@ -102,7 +110,7 @@ const DOC_PATTERNS = compileKeywordPatterns(DOC_KEYWORDS);
  * Fallback AI service for when Chrome Built-in AI or a local endpoint is unavailable.
  * Uses deterministic rule-based heuristics for naming, summarization, and tagging.
  */
-export class FallbackAIService {
+export class FallbackAIService implements SessionAIProvider {
   private static instance: FallbackAIService;
 
   private constructor() {}
@@ -117,96 +125,32 @@ export class FallbackAIService {
   /**
    * Generate session name using domain and content analysis
    */
-  async generateSessionName(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    name?: string;
-    error?: string;
-  }> {
-    try {
-      const relevantTabs = this.filterRelevantTabs(tabs);
-
-      if (relevantTabs.length === 0) {
-        return {
-          success: true,
-          name: 'System Session',
-        };
-      }
-
-      const domains = this.extractDomains(relevantTabs);
-      const topics = this.identifyTopics(relevantTabs);
-      const patterns = this.identifyPatterns(relevantTabs);
-
-      const name = this.generateNameFromAnalysis(domains, topics, patterns);
-
-      return { success: true, name };
-    } catch (error) {
-      console.error('❌ Failed to generate fallback session name:', error);
-      return {
-        success: false,
-        error: `Fallback name generation failed: ${error}`,
-      };
-    }
+  async generateSessionName(tabs: SessionTab[]): Promise<AIResult<'name'>> {
+    return this.analyze('name', tabs, 'System Session', (relevantTabs) =>
+      this.generateNameFromAnalysis(
+        this.extractDomains(relevantTabs),
+        this.identifyTopics(relevantTabs),
+        this.identifyPatterns(relevantTabs)
+      )
+    );
   }
 
   /**
    * Generate session summary using simple rules
    */
-  async generateSessionSummary(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    summary?: string;
-    error?: string;
-  }> {
-    try {
-      const relevantTabs = this.filterRelevantTabs(tabs);
-
-      if (relevantTabs.length === 0) {
-        return {
-          success: true,
-          summary: 'System and extension tabs',
-        };
-      }
-
-      const domains = this.extractDomains(relevantTabs);
-      const summary = this.generateSummaryFromAnalysis(domains, relevantTabs.length);
-
-      return { success: true, summary };
-    } catch (error) {
-      console.error('❌ Failed to generate fallback session summary:', error);
-      return {
-        success: false,
-        error: `Fallback summary generation failed: ${error}`,
-      };
-    }
+  async generateSessionSummary(tabs: SessionTab[]): Promise<AIResult<'summary'>> {
+    return this.analyze('summary', tabs, 'System and extension tabs', (relevantTabs) =>
+      this.generateSummaryFromAnalysis(this.extractDomains(relevantTabs), relevantTabs.length)
+    );
   }
 
   /**
    * Generate deterministic tags using word-boundary keyword extraction and domain analysis
    */
-  async generateSessionTags(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    tags?: string[];
-    error?: string;
-  }> {
-    try {
-      const relevantTabs = this.filterRelevantTabs(tabs);
-
-      if (relevantTabs.length === 0) {
-        return {
-          success: true,
-          tags: ['system'],
-        };
-      }
-
-      const tags = this.generateTagsFromAnalysis(relevantTabs);
-
-      return { success: true, tags };
-    } catch (error) {
-      console.error('❌ Failed to generate fallback session tags:', error);
-      return {
-        success: false,
-        error: `Fallback tags generation failed: ${error}`,
-      };
-    }
+  async generateSessionTags(tabs: SessionTab[]): Promise<AIResult<'tags'>> {
+    return this.analyze('tags', tabs, ['system'], (relevantTabs) =>
+      this.generateTagsFromAnalysis(relevantTabs)
+    );
   }
 
   /**
@@ -226,10 +170,22 @@ export class FallbackAIService {
 
   // Private helper methods
 
-  private filterRelevantTabs(tabs: SessionTab[]): SessionTab[] {
-    return tabs.filter(
-      (tab) => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://')
-    );
+  private analyze<F extends EnrichmentField>(
+    field: F,
+    tabs: SessionTab[],
+    valueWithoutTabs: EnrichmentFields[F],
+    getValue: (relevantTabs: SessionTab[]) => EnrichmentFields[F]
+  ): AIResult<F> {
+    try {
+      const relevantTabs = filterRelevantTabs(tabs);
+      return succeed(field, relevantTabs.length > 0 ? getValue(relevantTabs) : valueWithoutTabs);
+    } catch (error) {
+      console.error(`❌ Failed to generate fallback session ${field}:`, error);
+      return {
+        success: false,
+        error: `Fallback ${field} generation failed: ${error}`,
+      } as AIResult<F>;
+    }
   }
 
   private extractDomains(tabs: SessionTab[]): string[] {
@@ -348,7 +304,7 @@ export class FallbackAIService {
       .map((domain) => this.extractBaseDomain(domain))
       .filter((base) => base !== 'unknown');
 
-    const topBaseDomain = baseDomains.length > 0 ? this.getMostCommonDomain(baseDomains) : undefined;
+    const topBaseDomain = baseDomains.length > 0 ? getMostCommon(baseDomains) : undefined;
 
     const topic = topics[0];
     const pattern = patterns[0];
@@ -374,7 +330,7 @@ export class FallbackAIService {
 
   private generateSummaryFromAnalysis(domains: string[], tabCount: number): string {
     const uniqueDomains = [...new Set(domains)];
-    const primaryDomain = this.getMostCommonDomain(domains);
+    const primaryDomain = getMostCommon(domains);
 
     if (uniqueDomains.length === 1) {
       return `${tabCount} tabs from ${primaryDomain}`;
@@ -409,18 +365,6 @@ export class FallbackAIService {
 
     const tagArray = Array.from(tags).slice(0, 5);
     return tagArray.length > 0 ? tagArray : ['browsing'];
-  }
-
-  private getMostCommonDomain(domains: string[]): string {
-    const counts = domains.reduce(
-      (acc, domain) => {
-        acc[domain] = (acc[domain] || 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>
-    );
-
-    return Object.entries(counts).sort(([, a], [, b]) => b - a)[0]?.[0] || 'unknown';
   }
 
   private capitalize(value: string): string {

@@ -5,11 +5,23 @@ export interface PromptTabInfo {
   url: string;
 }
 
+/** Leave out browser and extension pages, which say nothing about the Session */
+export function filterRelevantTabs(tabs: SessionTab[]): SessionTab[] {
+  return tabs.filter(
+    (tab) => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://')
+  );
+}
+
+export function getMostCommon(values: string[]): string {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts].sort(([, a], [, b]) => b - a)[0]?.[0] || 'unknown';
+}
+
 export function extractRelevantTabInfo(tabs: SessionTab[], maxTabs: number): PromptTabInfo[] {
-  return tabs
-    .filter(
-      (tab) => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://')
-    )
+  return filterRelevantTabs(tabs)
     .slice(0, maxTabs)
     .map((tab) => ({
       title: tab.title,

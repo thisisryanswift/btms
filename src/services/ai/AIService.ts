@@ -1,17 +1,31 @@
 import { ChromeAIService } from './ChromeAIService';
 import { OpenAICompatibleAIService } from './OpenAICompatibleAIService';
 import { FallbackAIService } from './FallbackAIService';
+import { filterRelevantTabs, getMostCommon } from './prompts';
+import type {
+  AIResult,
+  EnrichmentField,
+  EnrichmentFields,
+  SessionAIProvider,
+} from './SessionAIProvider';
 import { SettingsService } from '../SettingsService';
 import type { SessionTab } from '../../types/session';
 import type { BTMSSettings } from '../../types/settings';
 
 export type AIProviderType = BTMSSettings['ai']['provider'];
 
-export interface SessionEnrichmentResult {
-  name: string;
-  summary: string;
-  tags: string[];
+export interface SessionEnrichmentResult extends EnrichmentFields {
   aiType: AIProviderType;
+}
+
+/** Always has a value: rules and a last resort cover for a failed provider */
+type RoutedResult<F extends EnrichmentField> = Pick<EnrichmentFields, F> & {
+  success: true;
+  aiType: AIProviderType;
+};
+
+function hasContent(value: string | string[]): boolean {
+  return (typeof value === 'string' ? value.trim() : value).length > 0;
 }
 
 /**
@@ -97,45 +111,28 @@ export class AIService {
   }
 
   private async performInitialization(desiredProvider: AIProviderType): Promise<void> {
-    if (desiredProvider === 'fallback') {
-      this.activeProvider = 'fallback';
-      this.isInitialized = true;
-      return;
-    }
-
-    if (desiredProvider === 'local') {
-      try {
-        const localAvailability = await this.localAI.checkAvailability();
-        if (localAvailability.available) {
-          this.activeProvider = 'local';
-          this.isInitialized = true;
-          return;
-        }
-      } catch (error) {
-        console.error('❌ Error checking local AI endpoint:', error);
-      }
-      this.activeProvider = 'fallback';
-      this.isInitialized = true;
-      return;
-    }
-
-    // Default: 'chrome'
+    let isReady = false;
     try {
-      const chromeAvailability = await this.chromeAI.checkAvailability();
-      if (chromeAvailability.available) {
-        const chromeInit = await this.chromeAI.initialize();
-        if (chromeInit.success) {
-          this.activeProvider = 'chrome';
-          this.isInitialized = true;
-          return;
-        }
-      }
+      isReady = await this.prepareProvider(desiredProvider);
     } catch (error) {
-      console.error('❌ Error during Chrome AI initialization:', error);
+      console.error(`❌ Error preparing ${desiredProvider} AI:`, error);
     }
-
-    this.activeProvider = 'fallback';
+    this.activeProvider = isReady ? desiredProvider : 'fallback';
     this.isInitialized = true;
+  }
+
+  private async prepareProvider(provider: AIProviderType): Promise<boolean> {
+    switch (provider) {
+      case 'chrome':
+        return (
+          (await this.chromeAI.checkAvailability()).available &&
+          (await this.chromeAI.initialize()).success
+        );
+      case 'local':
+        return (await this.localAI.checkAvailability()).available;
+      case 'fallback':
+        return true;
+    }
   }
 
   private getProviderReason(provider: AIProviderType): string {
@@ -150,136 +147,65 @@ export class AIService {
   }
 
   /**
-   * Deduplicated provider dispatch with automatic fallback and emergency recovery.
+   * Ask the active provider, then the rule-based one, and use the first usable
+   * answer. `emergencyValue` covers both of them failing.
    */
-  private async runWithFallback<V>(options: {
-    runChrome: () => Promise<{ success: boolean; value?: V; error?: string }>;
-    runLocal: () => Promise<{ success: boolean; value?: V; error?: string }>;
-    runFallback: () => Promise<{ success: boolean; value?: V; error?: string }>;
-    isValid: (value: V | undefined) => value is V;
-    emergencyValue: () => V;
-  }): Promise<{ value: V; aiType: AIProviderType }> {
+  private async generate<F extends EnrichmentField>(
+    field: F,
+    ask: (provider: SessionAIProvider) => Promise<AIResult<F>>,
+    emergencyValue: () => EnrichmentFields[F]
+  ): Promise<{ value: EnrichmentFields[F]; aiType: AIProviderType }> {
     await this.initialize();
 
-    const tryPrimary = async (
-      provider: 'chrome' | 'local',
-      runner: () => Promise<{ success: boolean; value?: V; error?: string }>
-    ): Promise<{ value: V; aiType: AIProviderType } | null> => {
+    const providers = { chrome: this.chromeAI, local: this.localAI, fallback: this.fallbackAI };
+    for (const aiType of new Set<AIProviderType>([this.activeProvider, 'fallback'])) {
       try {
-        const res = await runner();
-        if (res.success && options.isValid(res.value)) {
-          return { value: res.value, aiType: provider };
+        const result = await ask(providers[aiType]);
+        const value = result[field] as EnrichmentFields[F] | undefined;
+        if (result.success && value && hasContent(value)) {
+          return { value, aiType };
         }
       } catch (error) {
-        console.warn(`⚠️ ${provider} AI call failed, falling back:`, error);
+        console.warn(`⚠️ ${aiType} AI call failed:`, error);
       }
-      return null;
-    };
-
-    if (this.activeProvider === 'chrome') {
-      const primary = await tryPrimary('chrome', options.runChrome);
-      if (primary) return primary;
-    } else if (this.activeProvider === 'local') {
-      const primary = await tryPrimary('local', options.runLocal);
-      if (primary) return primary;
     }
 
-    try {
-      const fallbackRes = await options.runFallback();
-      if (fallbackRes.success && options.isValid(fallbackRes.value)) {
-        return { value: fallbackRes.value, aiType: 'fallback' };
-      }
-    } catch (error) {
-      console.error('❌ Fallback AI call failed:', error);
-    }
-
-    return { value: options.emergencyValue(), aiType: 'fallback' };
+    return { value: emergencyValue(), aiType: 'fallback' };
   }
 
   /**
    * Generate session name using configured provider with automatic fallback
    */
-  async generateSessionName(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    name?: string;
-    aiType?: AIProviderType;
-    error?: string;
-  }> {
-    const { value, aiType } = await this.runWithFallback<string>({
-      runChrome: async () => {
-        const res = await this.chromeAI.generateSessionName(tabs);
-        return { success: res.success, value: res.name, error: res.error };
-      },
-      runLocal: async () => {
-        const res = await this.localAI.generateSessionName(tabs);
-        return { success: res.success, value: res.name, error: res.error };
-      },
-      runFallback: async () => {
-        const res = await this.fallbackAI.generateSessionName(tabs);
-        return { success: res.success, value: res.name, error: res.error };
-      },
-      isValid: (v): v is string => typeof v === 'string' && v.trim().length > 0,
-      emergencyValue: () => this.generateEmergencyName(tabs),
-    });
-
+  async generateSessionName(tabs: SessionTab[]): Promise<RoutedResult<'name'>> {
+    const { value, aiType } = await this.generate(
+      'name',
+      (provider) => provider.generateSessionName(tabs),
+      () => this.generateEmergencyName(tabs)
+    );
     return { success: true, name: value, aiType };
   }
 
   /**
    * Generate session summary using configured provider with automatic fallback
    */
-  async generateSessionSummary(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    summary?: string;
-    aiType?: AIProviderType;
-    error?: string;
-  }> {
-    const { value, aiType } = await this.runWithFallback<string>({
-      runChrome: async () => {
-        const res = await this.chromeAI.generateSessionSummary(tabs);
-        return { success: res.success, value: res.summary, error: res.error };
-      },
-      runLocal: async () => {
-        const res = await this.localAI.generateSessionSummary(tabs);
-        return { success: res.success, value: res.summary, error: res.error };
-      },
-      runFallback: async () => {
-        const res = await this.fallbackAI.generateSessionSummary(tabs);
-        return { success: res.success, value: res.summary, error: res.error };
-      },
-      isValid: (v): v is string => typeof v === 'string' && v.trim().length > 0,
-      emergencyValue: () => `${tabs.length} tabs saved`,
-    });
-
+  async generateSessionSummary(tabs: SessionTab[]): Promise<RoutedResult<'summary'>> {
+    const { value, aiType } = await this.generate(
+      'summary',
+      (provider) => provider.generateSessionSummary(tabs),
+      () => `${tabs.length} tabs saved`
+    );
     return { success: true, summary: value, aiType };
   }
 
   /**
    * Generate session tags using configured provider with automatic fallback
    */
-  async generateSessionTags(tabs: SessionTab[]): Promise<{
-    success: boolean;
-    tags?: string[];
-    aiType?: AIProviderType;
-    error?: string;
-  }> {
-    const { value, aiType } = await this.runWithFallback<string[]>({
-      runChrome: async () => {
-        const res = await this.chromeAI.generateSessionTags(tabs);
-        return { success: res.success, value: res.tags, error: res.error };
-      },
-      runLocal: async () => {
-        const res = await this.localAI.generateSessionTags(tabs);
-        return { success: res.success, value: res.tags, error: res.error };
-      },
-      runFallback: async () => {
-        const res = await this.fallbackAI.generateSessionTags(tabs);
-        return { success: res.success, value: res.tags, error: res.error };
-      },
-      isValid: (v): v is string[] => Array.isArray(v) && v.length > 0,
-      emergencyValue: () => ['browsing'],
-    });
-
+  async generateSessionTags(tabs: SessionTab[]): Promise<RoutedResult<'tags'>> {
+    const { value, aiType } = await this.generate(
+      'tags',
+      (provider) => provider.generateSessionTags(tabs),
+      () => ['browsing']
+    );
     return { success: true, tags: value, aiType };
   }
 
@@ -289,24 +215,19 @@ export class AIService {
   async enrichSession(tabs: SessionTab[]): Promise<SessionEnrichmentResult> {
     await this.initialize();
 
-    const [nameRes, summaryRes, tagsRes] = await Promise.all([
+    const [nameResult, summaryResult, tagsResult] = await Promise.all([
       this.generateSessionName(tabs),
       this.generateSessionSummary(tabs),
       this.generateSessionTags(tabs),
     ]);
 
-    const resolvedProvider: AIProviderType =
-      nameRes.aiType && nameRes.aiType !== 'fallback'
-        ? nameRes.aiType
-        : summaryRes.aiType && summaryRes.aiType !== 'fallback'
-          ? summaryRes.aiType
-          : tagsRes.aiType || 'fallback';
-
     return {
-      name: nameRes.name || this.generateEmergencyName(tabs),
-      summary: summaryRes.summary || `${tabs.length} tabs saved`,
-      tags: tagsRes.tags && tagsRes.tags.length > 0 ? tagsRes.tags : ['browsing'],
-      aiType: resolvedProvider,
+      name: nameResult.name,
+      summary: summaryResult.summary,
+      tags: tagsResult.tags,
+      aiType:
+        [nameResult, summaryResult, tagsResult].find((result) => result.aiType !== 'fallback')
+          ?.aiType ?? 'fallback',
     };
   }
 
@@ -361,9 +282,7 @@ export class AIService {
   // Private helper methods
 
   private generateEmergencyName(tabs: SessionTab[]): string {
-    const relevantTabs = tabs.filter(
-      (tab) => !tab.url.startsWith('chrome://') && !tab.url.startsWith('chrome-extension://')
-    );
+    const relevantTabs = filterRelevantTabs(tabs);
 
     if (relevantTabs.length === 0) {
       return 'System Session';
@@ -380,22 +299,10 @@ export class AIService {
       .filter((domain) => domain !== 'unknown');
 
     if (domains.length > 0) {
-      const mostCommonDomain = this.getMostCommonString(domains);
+      const mostCommonDomain = getMostCommon(domains);
       return `${mostCommonDomain.charAt(0).toUpperCase() + mostCommonDomain.slice(1)} Session`;
     }
 
     return `${relevantTabs.length} Tabs`;
-  }
-
-  private getMostCommonString(strings: string[]): string {
-    const counts = strings.reduce(
-      (acc, str) => {
-        acc[str] = (acc[str] || 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>
-    );
-
-    return Object.entries(counts).sort(([, a], [, b]) => b - a)[0]?.[0] || 'unknown';
   }
 }
