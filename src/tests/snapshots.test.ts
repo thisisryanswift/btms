@@ -260,6 +260,47 @@ describe('Snapshot recovery & promotion', () => {
       expect(localStore[SNAPSHOTS_STORAGE_KEY]).toHaveLength(2);
     });
 
+    it('recovers a window that a capture found missing before its close was handled', async () => {
+      const [closing, open] = [makeWindow(10, ['https://a.dev']), makeWindow(20, ['https://b.dev'])];
+      localStore[LIVE_STATE_STORAGE_KEY] = {
+        windows: [closing, open],
+        tabCount: 2,
+        windowCount: 2,
+        updatedAt: 1000,
+      } satisfies LiveState;
+      vi.mocked(chrome.windows.getAll as any).mockResolvedValue([open]);
+
+      await captureAndSaveLiveState();
+      const snapshot = await handleWindowRemoved(10);
+
+      expect(snapshot?.windows[0].tabs.map((t) => t.url)).toEqual(['https://a.dev']);
+      const liveState = localStore[LIVE_STATE_STORAGE_KEY] as LiveState;
+      expect(liveState).toMatchObject({ tabCount: 1, windowCount: 1, windows: [{ id: 20 }] });
+    });
+
+    it('keeps a missing window only as far as the privacy settings allow', async () => {
+      const mixed = makeWindow(10, ['https://a.dev', 'https://secret.dev']);
+      const privateWindow = { ...makeWindow(30, ['https://private.dev']), incognito: true };
+      const nowExcluded = makeWindow(20, ['https://secret.dev/open']);
+      localStore[LIVE_STATE_STORAGE_KEY] = {
+        windows: [mixed, privateWindow, nowExcluded],
+        tabCount: 4,
+        windowCount: 3,
+        updatedAt: 1000,
+      } satisfies LiveState;
+      const settings = structuredClone(DEFAULT_SETTINGS);
+      settings.privacy.excludeUrls = ['*secret.dev*'];
+      vi.mocked(chrome.windows.getAll as any).mockResolvedValue([nowExcluded]);
+
+      await captureAndSaveLiveState(settings);
+
+      const liveState = localStore[LIVE_STATE_STORAGE_KEY] as LiveState;
+      expect(liveState.windows.map((w) => [w.id, w.tabs.map((t) => t.url)])).toEqual([
+        [10, ['https://a.dev']],
+      ]);
+      expect(liveState).toMatchObject({ tabCount: 1, windowCount: 1 });
+    });
+
     it('does not let a capture that began before the close bring the window back', async () => {
       const open = [makeWindow(10, ['https://a.dev']), makeWindow(20, ['https://b.dev'])];
       localStore[LIVE_STATE_STORAGE_KEY] = {

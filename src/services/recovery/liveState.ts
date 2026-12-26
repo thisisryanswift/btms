@@ -2,7 +2,7 @@ import type { LiveState, SessionWindow } from '../../types/session';
 import type { BTMSSettings } from '../../types/settings';
 import { updateLiveState } from '../../lib/storage';
 import { SettingsService } from '../SettingsService';
-import { captureAllWindows } from '../sessions/capture';
+import { captureAllWindows, createUrlExcluder } from '../sessions/capture';
 
 export const LIVE_STATE_DEBOUNCE_MS = 750;
 
@@ -64,20 +64,39 @@ export function areWindowSetsEqual(a: SessionWindow[], b: SessionWindow[]): bool
   return true;
 }
 
-/** Read all currently open normal windows, respecting privacy settings. */
-export async function captureLiveState(settings: BTMSSettings): Promise<LiveState> {
+function buildLiveState(windows: SessionWindow[]): LiveState {
+  return {
+    windows,
+    tabCount: windows.reduce((sum, w) => sum + w.tabs.length, 0),
+    windowCount: windows.length,
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * Read all currently open normal windows, respecting privacy settings. Windows
+ * of `previous` that are no longer open are kept: their close has not been handled
+ * yet, and `extractClosedWindowFromLiveState` still needs their tabs.
+ */
+export async function captureLiveState(
+  settings: BTMSSettings,
+  previous?: LiveState
+): Promise<LiveState> {
   const captured = await captureAllWindows({
     excludeIncognito: !settings.privacy.saveIncognito,
     excludeUrls: settings.privacy.excludeUrls,
     includeGroups: true,
   });
 
-  return {
-    windows: captured.windows,
-    tabCount: captured.tabCount,
-    windowCount: captured.windowCount,
-    updatedAt: Date.now(),
-  };
+  // The settings may have become stricter since these were captured
+  const isExcluded = createUrlExcluder(settings.privacy.excludeUrls);
+  const closing = (previous?.windows ?? [])
+    .filter((w) => !captured.openWindowIds.includes(w.id))
+    .filter((w) => settings.privacy.saveIncognito || !w.incognito)
+    .map((w) => ({ ...w, tabs: w.tabs.filter((tab) => !isExcluded(tab.url)) }))
+    .filter((w) => w.tabs.length > 0);
+
+  return buildLiveState([...captured.windows, ...closing]);
 }
 
 /**
@@ -89,7 +108,7 @@ export async function captureAndSaveLiveState(
 ): Promise<LiveState> {
   const settings = settingsOverride ?? (await SettingsService.getInstance().getSettings());
   let captured!: LiveState;
-  await updateLiveState(async () => (captured = await captureLiveState(settings)));
+  await updateLiveState(async (previous) => (captured = await captureLiveState(settings, previous)));
   return captured;
 }
 
@@ -109,13 +128,7 @@ export async function extractClosedWindowFromLiveState(
       return undefined;
     }
 
-    const windows = liveState.windows.filter((w) => w.id !== windowId);
-    return {
-      windows,
-      tabCount: windows.reduce((sum, w) => sum + w.tabs.length, 0),
-      windowCount: windows.length,
-      updatedAt: Date.now(),
-    };
+    return buildLiveState(liveState.windows.filter((w) => w.id !== windowId));
   });
 
   return closedWindow;

@@ -15,6 +15,8 @@ export interface CapturedSession {
   windows: SessionWindow[];
   tabCount: number;
   windowCount: number;
+  /** Every window in scope, including those left out of `windows` */
+  openWindowIds: number[];
 }
 
 const VALID_WINDOW_STATES = new Set(['normal', 'minimized', 'maximized', 'fullscreen']);
@@ -151,6 +153,7 @@ export async function captureWindows(
       windows: sessionWindows,
       tabCount: totalTabCount,
       windowCount: sessionWindows.length,
+      openWindowIds: windows.flatMap((win) => win.id ?? []),
     };
   } catch (error) {
     console.error('❌ Failed to capture windows:', error);
