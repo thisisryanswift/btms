@@ -17,7 +17,7 @@ import { FilterControls } from '../FilterControls';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SessionItemSkeleton } from '../Skeleton';
 import { formatSmartDate } from '../../lib/datetime';
-import type { Session } from '../../types/session';
+import type { Session, SessionTab } from '../../types/session';
 import { Spinner } from './Spinner';
 import { getTabGroupBadgeClass } from './tabGroupColors';
 import type { NotifyFn } from './Toast';
@@ -318,11 +318,11 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
     sessionId: string,
     windowIndex: number,
     tabIndex: number,
-    tabTitle: string
+    tab: SessionTab
   ) => {
     try {
-      await removeTabMutation.mutateAsync({ sessionId, windowIndex, tabIndex });
-      onNotify(`Removed tab "${tabTitle}" from Session.`, 'success');
+      await removeTabMutation.mutateAsync({ sessionId, windowIndex, tabIndex, shownTab: tab });
+      onNotify(`Removed tab "${tab.title || tab.url}" from Session.`, 'success');
     } catch (error) {
       onNotify(
         `Failed to remove tab: ${error instanceof Error ? error.message : 'Unknown error'}`,
@@ -710,7 +710,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
                                             session.id,
                                             windowIndex,
                                             tabIndex,
-                                            tab.title || tab.url
+                                            tab
                                           )
                                         }
                                         className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-900/30"

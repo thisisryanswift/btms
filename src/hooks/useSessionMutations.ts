@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { Session } from '../types/session';
+import type { Session, SessionTab } from '../types/session';
 import { deleteSession, updateSession } from '../lib/storage';
 import { QUERY_KEYS } from '../lib/constants';
 import {
@@ -125,11 +125,13 @@ export function useRemoveTabFromSession() {
       sessionId,
       windowIndex,
       tabIndex,
+      shownTab,
     }: {
       sessionId: string;
       windowIndex: number;
       tabIndex: number;
-    }) => removeTabFromSession(sessionId, windowIndex, tabIndex),
+      shownTab: SessionTab;
+    }) => removeTabFromSession(sessionId, windowIndex, tabIndex, shownTab),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },
@@ -148,12 +150,14 @@ export function useUpdateTabInSession() {
       windowIndex,
       tabIndex,
       updates,
+      shownTab,
     }: {
       sessionId: string;
       windowIndex: number;
       tabIndex: number;
       updates: UpdateSessionTabInput;
-    }) => updateTabInSession(sessionId, windowIndex, tabIndex, updates),
+      shownTab: SessionTab;
+    }) => updateTabInSession(sessionId, windowIndex, tabIndex, updates, shownTab),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sessions });
     },

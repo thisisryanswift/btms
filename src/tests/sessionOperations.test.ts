@@ -395,6 +395,81 @@ describe('session operations service', () => {
     });
   });
 
+  describe('concurrent tab changes', () => {
+    const makeTab = (id: number) => ({
+      id,
+      index: id - 1,
+      url: `https://${id}.example.com`,
+      title: `Tab ${id}`,
+      pinned: false,
+      active: id === 1,
+    });
+
+    const storedTabs = () => (localStore[SESSIONS_STORAGE_KEY] as Session[])[0].windows[0].tabs;
+
+    beforeEach(() => {
+      localStore[SESSIONS_STORAGE_KEY] = [
+        {
+          id: 'sess-1',
+          name: 'Busy',
+          tags: [],
+          windows: [
+            {
+              id: 1,
+              focused: true,
+              incognito: false,
+              state: 'normal',
+              tabs: [makeTab(1), makeTab(2), makeTab(3)],
+            },
+          ],
+          tabCount: 3,
+          windowCount: 1,
+          createdAt: 1000,
+          updatedAt: 1000,
+        } satisfies Session,
+      ];
+    });
+
+    it('keeps every change when adds, removals and edits overlap', async () => {
+      (chrome.tabs.query as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([{ ...makeTab(4), incognito: false, groupId: -1 }])
+        .mockResolvedValueOnce([{ ...makeTab(5), incognito: false, groupId: -1 }]);
+
+      await Promise.all([
+        addCurrentTabToSession('sess-1'),
+        updateTabInSession('sess-1', 0, 2, { title: 'Renamed' }),
+        updateTabInSession('sess-1', 0, 2, { pinned: true }),
+        removeTabFromSession('sess-1', 0, 0),
+        addCurrentTabToSession('sess-1'),
+      ]);
+
+      expect(storedTabs().map((t) => [t.index, t.id, t.title, t.pinned])).toEqual([
+        [0, 2, 'Tab 2', false],
+        [1, 3, 'Renamed', true],
+        [2, 4, 'Tab 4', false],
+        [3, 5, 'Tab 5', false],
+      ]);
+    });
+
+    it('removes the tabs that were asked for even when an earlier removal shifts them', async () => {
+      await Promise.all([
+        removeTabFromSession('sess-1', 0, 0),
+        removeTabFromSession('sess-1', 0, 1),
+      ]);
+      expect(storedTabs().map((t) => t.id)).toEqual([3]);
+    });
+
+    it('removes the tab the caller was shown, not whichever is at that position now', async () => {
+      const shown = makeTab(2);
+      await removeTabFromSession('sess-1', 0, 0);
+      await removeTabFromSession('sess-1', 0, 1, shown);
+      expect(storedTabs().map((t) => t.id)).toEqual([3]);
+
+      await expect(removeTabFromSession('sess-1', 0, 0, shown)).rejects.toThrow(/not found/i);
+      expect(storedTabs().map((t) => t.id)).toEqual([3]);
+    });
+  });
+
   describe('per-tab removal and editing', () => {
     const baseSession: Session = {
       id: 'sess-edit',

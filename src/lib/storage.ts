@@ -13,20 +13,36 @@ import {
 // Re-export storage keys for convenience
 export { SESSIONS_STORAGE_KEY, SNAPSHOTS_STORAGE_KEY, LIVE_STATE_STORAGE_KEY };
 
+async function withLock(key: string, task: () => Promise<void>): Promise<void> {
+  await navigator.locks.request(`btms-${key}`, task);
+}
+
 /**
- * Read, change and write back one stored list as a single step. The Web Lock is
+ * Read, change and write back one stored value as a single step. The Web Lock is
  * shared by the service worker and every extension page, so overlapping changes
  * cannot overwrite each other. Do not call it (or anything using it for the same
  * key) from inside `update`: the lock is not reentrant.
  */
-async function updateList<T>(key: string, update: (items: T[]) => T[]): Promise<void> {
-  await navigator.locks.request(`btms-${key}`, async () => {
+async function updateValue<T>(
+  key: string,
+  update: (current: T | undefined) => T | undefined | Promise<T | undefined>
+): Promise<void> {
+  await withLock(key, async () => {
     const result = await chrome.storage.local.get(key);
-    const current = (result[key] as T[] | undefined) || [];
-    const next = update(current);
-    if (next !== current) {
+    const current = result[key] as T | undefined;
+    const next = await update(current);
+    if (next !== undefined && next !== current) {
       await chrome.storage.local.set({ [key]: next });
     }
+  });
+}
+
+/** `updateValue` for a stored list. Return the same array to write nothing. */
+async function updateList<T>(key: string, update: (items: T[]) => T[]): Promise<void> {
+  await updateValue<T[]>(key, (stored) => {
+    const current = stored || [];
+    const next = update(current);
+    return next === current ? undefined : next;
   });
 }
 
@@ -59,9 +75,13 @@ export async function getSession(id: string): Promise<Session | null> {
   return sessions.find((s) => s.id === id) || null;
 }
 
+/**
+ * Change one Session atomically. Pass a function when the updates depend on what
+ * is stored; it gets the latest Session, and nothing is written if it throws.
+ */
 export async function updateSession(
   id: string,
-  updates: Partial<Session>
+  updates: Partial<Session> | ((session: Session) => Partial<Session>)
 ): Promise<Session | null> {
   let updated: Session | null = null;
   await updateSessions((sessions) => {
@@ -69,7 +89,8 @@ export async function updateSession(
     if (!existing) {
       return sessions;
     }
-    const next: Session = { ...existing, ...updates, updatedAt: Date.now() };
+    const changes = typeof updates === 'function' ? updates(existing) : updates;
+    const next: Session = { ...existing, ...changes, updatedAt: Date.now() };
     updated = next;
     return sessions.map((s) => (s === existing ? next : s));
   });
@@ -129,10 +150,25 @@ export async function getLiveState(): Promise<LiveState | null> {
   return (result[LIVE_STATE_STORAGE_KEY] as LiveState | undefined) ?? null;
 }
 
+/**
+ * Change the Live State atomically. Capture open windows inside `update`, not
+ * before it, so an older capture can never replace a newer one. Return undefined
+ * to write nothing.
+ */
+export async function updateLiveState(
+  update: (
+    current: LiveState | undefined
+  ) => LiveState | undefined | Promise<LiveState | undefined>
+): Promise<void> {
+  await updateValue(LIVE_STATE_STORAGE_KEY, update);
+}
+
 export async function saveLiveState(liveState: LiveState): Promise<void> {
-  await chrome.storage.local.set({ [LIVE_STATE_STORAGE_KEY]: liveState });
+  await updateLiveState(() => liveState);
 }
 
 export async function clearLiveState(): Promise<void> {
-  await chrome.storage.local.remove(LIVE_STATE_STORAGE_KEY);
+  await withLock(LIVE_STATE_STORAGE_KEY, () =>
+    chrome.storage.local.remove(LIVE_STATE_STORAGE_KEY)
+  );
 }

@@ -1,6 +1,6 @@
 import type { LiveState, SessionWindow } from '../../types/session';
 import type { BTMSSettings } from '../../types/settings';
-import { getLiveState, saveLiveState } from '../../lib/storage';
+import { updateLiveState } from '../../lib/storage';
 import { SettingsService } from '../SettingsService';
 import { captureAllWindows } from '../sessions/capture';
 
@@ -64,29 +64,33 @@ export function areWindowSetsEqual(a: SessionWindow[], b: SessionWindow[]): bool
   return true;
 }
 
-/**
- * Capture all currently open normal windows (respecting privacy settings)
- * and persist them as `live_state` in `chrome.storage.local` (ADR-0001).
- */
-export async function captureAndSaveLiveState(
-  settingsOverride?: BTMSSettings
-): Promise<LiveState> {
-  const settings = settingsOverride ?? (await SettingsService.getInstance().getSettings());
+/** Read all currently open normal windows, respecting privacy settings. */
+export async function captureLiveState(settings: BTMSSettings): Promise<LiveState> {
   const captured = await captureAllWindows({
     excludeIncognito: !settings.privacy.saveIncognito,
     excludeUrls: settings.privacy.excludeUrls,
     includeGroups: true,
   });
 
-  const liveState: LiveState = {
+  return {
     windows: captured.windows,
     tabCount: captured.tabCount,
     windowCount: captured.windowCount,
     updatedAt: Date.now(),
   };
+}
 
-  await saveLiveState(liveState);
-  return liveState;
+/**
+ * Capture the open windows and persist them as `live_state` in
+ * `chrome.storage.local` (ADR-0001).
+ */
+export async function captureAndSaveLiveState(
+  settingsOverride?: BTMSSettings
+): Promise<LiveState> {
+  const settings = settingsOverride ?? (await SettingsService.getInstance().getSettings());
+  let captured!: LiveState;
+  await updateLiveState(async () => (captured = await captureLiveState(settings)));
+  return captured;
 }
 
 /**
@@ -97,24 +101,21 @@ export async function captureAndSaveLiveState(
 export async function extractClosedWindowFromLiveState(
   windowId: number
 ): Promise<SessionWindow | null> {
-  const liveState = await getLiveState();
-  if (!liveState || liveState.windows.length === 0) {
-    return null;
-  }
+  let closedWindow: SessionWindow | null = null;
 
-  const closedWindow = liveState.windows.find((w) => w.id === windowId) ?? null;
-  if (!closedWindow) {
-    return null;
-  }
+  await updateLiveState((liveState) => {
+    closedWindow = liveState?.windows.find((w) => w.id === windowId) ?? null;
+    if (!liveState || !closedWindow) {
+      return undefined;
+    }
 
-  const remainingWindows = liveState.windows.filter((w) => w.id !== windowId);
-  const remainingTabCount = remainingWindows.reduce((sum, w) => sum + w.tabs.length, 0);
-
-  await saveLiveState({
-    windows: remainingWindows,
-    tabCount: remainingTabCount,
-    windowCount: remainingWindows.length,
-    updatedAt: Date.now(),
+    const windows = liveState.windows.filter((w) => w.id !== windowId);
+    return {
+      windows,
+      tabCount: windows.reduce((sum, w) => sum + w.tabs.length, 0),
+      windowCount: windows.length,
+      updatedAt: Date.now(),
+    };
   });
 
   return closedWindow;

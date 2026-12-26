@@ -241,6 +241,50 @@ describe('Snapshot recovery & promotion', () => {
       expect(updatedLiveState.windows[0].id).toBe(20);
     });
 
+    it('forgets every window when several close at once', async () => {
+      localStore[LIVE_STATE_STORAGE_KEY] = {
+        windows: [
+          makeWindow(10, ['https://a.dev']),
+          makeWindow(20, ['https://b.dev']),
+          makeWindow(30, ['https://c.dev']),
+        ],
+        tabCount: 3,
+        windowCount: 3,
+        updatedAt: 1000,
+      } satisfies LiveState;
+
+      await Promise.all([handleWindowRemoved(10), handleWindowRemoved(20)]);
+
+      const liveState = localStore[LIVE_STATE_STORAGE_KEY] as LiveState;
+      expect(liveState.windows.map((w) => w.id)).toEqual([30]);
+      expect(localStore[SNAPSHOTS_STORAGE_KEY]).toHaveLength(2);
+    });
+
+    it('does not let a capture that began before the close bring the window back', async () => {
+      const open = [makeWindow(10, ['https://a.dev']), makeWindow(20, ['https://b.dev'])];
+      localStore[LIVE_STATE_STORAGE_KEY] = {
+        windows: open,
+        tabCount: 2,
+        windowCount: 2,
+        updatedAt: 1000,
+      } satisfies LiveState;
+
+      let finishCapture = (_windows: unknown) => {};
+      vi.mocked(chrome.windows.getAll as any).mockReturnValueOnce(
+        new Promise((resolve) => (finishCapture = resolve))
+      );
+      const capture = captureAndSaveLiveState();
+      await vi.waitFor(() => expect(chrome.windows.getAll).toHaveBeenCalled());
+      const removal = handleWindowRemoved(10);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      finishCapture(open);
+      await Promise.all([capture, removal]);
+
+      const liveState = localStore[LIVE_STATE_STORAGE_KEY] as LiveState;
+      expect(liveState.windows.map((w) => w.id)).toEqual([20]);
+      expect(localStore[SNAPSHOTS_STORAGE_KEY]).toHaveLength(1);
+    });
+
     it('skips creating a Snapshot if the closed window only contained a single new tab', async () => {
       localStore[LIVE_STATE_STORAGE_KEY] = {
         windows: [makeWindow(10, ['chrome://newtab/'])],

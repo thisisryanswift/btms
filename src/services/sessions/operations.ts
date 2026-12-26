@@ -210,15 +210,61 @@ export async function updateSessionWithCurrentWindow(sessionId: string): Promise
   return updated;
 }
 
+/** Change a Session's windows from their latest stored state, as a single step. */
+async function changeSessionWindows(
+  sessionId: string,
+  change: (windows: SessionWindow[]) => SessionWindow[]
+): Promise<Session> {
+  const updated = await updateSession(sessionId, (session) =>
+    recountSessionWindows(change(session.windows))
+  );
+  if (!updated) {
+    throw new Error(`Session ${sessionId} not found`);
+  }
+  return updated;
+}
+
+/**
+ * Change (or, by returning null, remove) one tab of a Session. An overlapping
+ * change may have moved the tab by the time this one runs, so it is looked up
+ * again instead of trusting its position. `shownTab` is the tab the user acted
+ * on; without it, the tab stored at that position when called is used.
+ */
+async function changeTab(
+  sessionId: string,
+  windowIndex: number,
+  tabIndex: number,
+  shownTab: SessionTab | undefined,
+  change: (tab: SessionTab) => SessionTab | null
+): Promise<Session> {
+  const target =
+    shownTab ?? (await getSession(sessionId))?.windows[windowIndex]?.tabs[tabIndex];
+
+  return changeSessionWindows(sessionId, (windows) => {
+    const isTarget = (tab: SessionTab) => tab.id === target?.id && tab.url === target.url;
+    const atPosition = windows[windowIndex]?.tabs[tabIndex];
+    const found =
+      atPosition && isTarget(atPosition)
+        ? atPosition
+        : (windows.flatMap((w) => w.tabs).find(isTarget) ??
+          // Its URL may have been edited in the meantime
+          (atPosition?.id === target?.id ? atPosition : undefined));
+    if (!found) {
+      throw new Error('Tab not found in session');
+    }
+
+    const changed = change(found);
+    return windows.map((w) => ({
+      ...w,
+      tabs: w.tabs.flatMap((tab) => (tab === found ? (changed ?? []) : tab)),
+    }));
+  });
+}
+
 /**
  * Append the currently active tab to an existing Session and bump `updatedAt`.
  */
 export async function addCurrentTabToSession(sessionId: string): Promise<Session> {
-  const existing = await getSession(sessionId);
-  if (!existing) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!activeTab || activeTab.id === undefined || !activeTab.url || !activeTab.title) {
     throw new Error('No active tab available to add');
@@ -250,30 +296,21 @@ export async function addCurrentTabToSession(sessionId: string): Promise<Session
     }
   }
 
-  const nextWindows: SessionWindow[] = existing.windows.map((w) => ({
-    ...w,
-    tabs: [...w.tabs],
-  }));
-
-  if (nextWindows.length === 0) {
-    nextWindows.push({
-      id: activeTab.windowId ?? 0,
-      focused: true,
-      incognito: activeTab.incognito || false,
-      state: 'normal',
-      tabs: [newTab],
-    });
-  } else {
-    nextWindows[0].tabs.push(newTab);
-  }
-
-  const recounted = recountSessionWindows(nextWindows);
-  const updated = await updateSession(sessionId, recounted);
-  if (!updated) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
-  return updated;
+  return changeSessionWindows(sessionId, (windows) => {
+    if (windows.length === 0) {
+      return [
+        {
+          id: activeTab.windowId ?? 0,
+          focused: true,
+          incognito: activeTab.incognito || false,
+          state: 'normal',
+          tabs: [newTab],
+        },
+      ];
+    }
+    const [first, ...others] = windows;
+    return [{ ...first, tabs: [...first.tabs, newTab] }, ...others];
+  });
 }
 
 /**
@@ -283,30 +320,10 @@ export async function addCurrentTabToSession(sessionId: string): Promise<Session
 export async function removeTabFromSession(
   sessionId: string,
   windowIndex: number,
-  tabIndex: number
+  tabIndex: number,
+  shownTab?: SessionTab
 ): Promise<Session> {
-  const existing = await getSession(sessionId);
-  if (!existing) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
-  const targetWindow = existing.windows[windowIndex];
-  if (!targetWindow || !targetWindow.tabs[tabIndex]) {
-    throw new Error('Tab not found in session');
-  }
-
-  const nextWindows: SessionWindow[] = existing.windows.map((w, wIdx) => ({
-    ...w,
-    tabs: wIdx === windowIndex ? w.tabs.filter((_, tIdx) => tIdx !== tabIndex) : [...w.tabs],
-  }));
-
-  const recounted = recountSessionWindows(nextWindows);
-  const updated = await updateSession(sessionId, recounted);
-  if (!updated) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
-  return updated;
+  return changeTab(sessionId, windowIndex, tabIndex, shownTab, () => null);
 }
 
 /**
@@ -317,52 +334,30 @@ export async function updateTabInSession(
   sessionId: string,
   windowIndex: number,
   tabIndex: number,
-  updates: UpdateSessionTabInput
+  updates: UpdateSessionTabInput,
+  shownTab?: SessionTab
 ): Promise<Session> {
-  const existing = await getSession(sessionId);
-  if (!existing) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
-  const targetWindow = existing.windows[windowIndex];
-  const targetTab = targetWindow?.tabs[tabIndex];
-  if (!targetWindow || !targetTab) {
-    throw new Error('Tab not found in session');
-  }
-
   if (updates.url !== undefined && !isSafeUrl(updates.url)) {
     throw new Error(`Unsafe URL scheme: ${updates.url}`);
   }
 
-  const nextTab: SessionTab = { ...targetTab };
-  if (updates.title !== undefined) {
-    nextTab.title = updates.title.trim() || targetTab.title;
-  }
-  if (updates.url !== undefined) {
-    nextTab.url = updates.url.trim();
-  }
-  if (updates.pinned !== undefined) {
-    nextTab.pinned = Boolean(updates.pinned);
-  }
-  if (updates.groupTitle !== undefined) {
-    nextTab.groupTitle = updates.groupTitle;
-  }
-  if (updates.groupColor !== undefined) {
-    nextTab.groupColor = updates.groupColor;
-  }
-
-  const nextWindows: SessionWindow[] = existing.windows.map((w, wIdx) => ({
-    ...w,
-    tabs: wIdx === windowIndex
-      ? w.tabs.map((t, tIdx) => (tIdx === tabIndex ? nextTab : t))
-      : [...w.tabs],
-  }));
-
-  const recounted = recountSessionWindows(nextWindows);
-  const updated = await updateSession(sessionId, recounted);
-  if (!updated) {
-    throw new Error(`Session ${sessionId} not found`);
-  }
-
-  return updated;
+  return changeTab(sessionId, windowIndex, tabIndex, shownTab, (tab) => {
+    const nextTab: SessionTab = { ...tab };
+    if (updates.title !== undefined) {
+      nextTab.title = updates.title.trim() || tab.title;
+    }
+    if (updates.url !== undefined) {
+      nextTab.url = updates.url.trim();
+    }
+    if (updates.pinned !== undefined) {
+      nextTab.pinned = Boolean(updates.pinned);
+    }
+    if (updates.groupTitle !== undefined) {
+      nextTab.groupTitle = updates.groupTitle;
+    }
+    if (updates.groupColor !== undefined) {
+      nextTab.groupColor = updates.groupColor;
+    }
+    return nextTab;
+  });
 }

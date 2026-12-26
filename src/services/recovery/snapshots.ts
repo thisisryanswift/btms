@@ -3,9 +3,9 @@ import type { BTMSSettings } from '../../types/settings';
 import {
   addSession,
   addSnapshot,
-  getLiveState,
   getSnapshot,
   getSnapshots,
+  updateLiveState,
 } from '../../lib/storage';
 import { generateSessionId, generateSnapshotId } from '../../lib/uuid';
 import { SettingsService } from '../SettingsService';
@@ -19,7 +19,7 @@ import {
 } from '../sessions/restore';
 import {
   areWindowSetsEqual,
-  captureAndSaveLiveState,
+  captureLiveState,
   extractClosedWindowFromLiveState,
   hasMeaningfulTabs,
 } from './liveState';
@@ -116,30 +116,30 @@ export async function handleWindowRemoved(windowId: number): Promise<Snapshot | 
  */
 export async function handleBrowserStartup(): Promise<Snapshot | null> {
   const settings = await SettingsService.getInstance().getSettings();
-  const priorLiveState = await getLiveState();
-
   let createdSnapshot: Snapshot | null = null;
 
-  if (
-    settings.snapshots.enabled &&
-    priorLiveState &&
-    hasMeaningfulTabs(priorLiveState.windows)
-  ) {
-    const snapshots = await getSnapshots();
-    const latest = snapshots[0];
+  // Hold the Live State throughout, so nothing replaces it before it is promoted
+  await updateLiveState(async (priorLiveState) => {
+    if (
+      settings.snapshots.enabled &&
+      priorLiveState &&
+      hasMeaningfulTabs(priorLiveState.windows)
+    ) {
+      const [latest] = await getSnapshots();
 
-    if (!latest || !areWindowSetsEqual(priorLiveState.windows, latest.windows)) {
-      createdSnapshot = buildSnapshot(
-        'startup',
-        priorLiveState.windows,
-        priorLiveState.tabCount,
-        priorLiveState.windowCount
-      );
-      await addSnapshot(createdSnapshot, settings.snapshots.maxSnapshots);
+      if (!latest || !areWindowSetsEqual(priorLiveState.windows, latest.windows)) {
+        createdSnapshot = buildSnapshot(
+          'startup',
+          priorLiveState.windows,
+          priorLiveState.tabCount,
+          priorLiveState.windowCount
+        );
+        await addSnapshot(createdSnapshot, settings.snapshots.maxSnapshots);
+      }
     }
-  }
 
-  await captureAndSaveLiveState(settings);
+    return captureLiveState(settings);
+  });
   await syncSnapshotAlarm(settings);
 
   return createdSnapshot;
