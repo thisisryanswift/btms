@@ -83,6 +83,20 @@ npm run test:run
 npm run test:ui
 ```
 
+### Browser smoke test
+
+`npm run test:e2e` builds the extension and drives it in a real Chromium: loading, saving and restoring
+a Session, keeping private windows private, and waking a stopped service worker. It takes about 15
+seconds, uses a throwaway profile and needs no display or network. It is separate from `npm test`.
+
+```bash
+npx playwright install chromium       # once, to download the browser
+npm run test:e2e
+
+HEADED=1 npm run test:e2e             # watch it run
+HEADED=1 xvfb-run -a npm run test:e2e # full browser UI on a machine without a display
+```
+
 ## 📁 Project Structure
 
 ```
@@ -101,6 +115,7 @@ btms/                          # Project root (flat WXT structure)
 │   ├── types/                 # TypeScript types
 │   ├── test/                  # Test setup and mocks
 │   └── tests/                 # Tests
+├── e2e/                       # Browser smoke test (Playwright)
 ├── docs/                      # Documentation
 ├── wxt.config.ts              # WXT configuration
 ├── vitest.config.ts           # Test configuration

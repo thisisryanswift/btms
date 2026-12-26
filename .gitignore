@@ -47,6 +47,7 @@ pnpm-debug.log*
 
 # Testing
 coverage/
+test-results/
 .nyc_output/
 
 # TypeScript

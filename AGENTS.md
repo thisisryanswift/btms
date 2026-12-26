@@ -30,6 +30,10 @@ npm run test:run
 # Run tests with UI
 npm run test:ui
 
+# Build, then smoke-test the extension in a real Chromium (e2e/, headless)
+# First time: npx playwright install chromium
+npm run test:e2e
+
 # Build production extension (.output/chrome-mv3/)
 npm run build
 ```
