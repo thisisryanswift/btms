@@ -478,6 +478,24 @@ describe('session operations service', () => {
     });
   });
 
+  describe('addCurrentTabToSession with excluded URLs', () => {
+    it.each([false, true])('refuses an excluded URL (incognito: %s)', async (incognito) => {
+      syncStore[SETTINGS_STORAGE_KEY] = {
+        ...structuredClone(DEFAULT_SETTINGS),
+        privacy: { excludeUrls: ['*://*.bank.example/*'], saveIncognito: true },
+      };
+      localStore[SESSIONS_STORAGE_KEY] = [
+        { id: 'sess-1', name: 'S', tags: [], windows: [], tabCount: 0, windowCount: 0, createdAt: 1, updatedAt: 1 },
+      ];
+      (chrome.tabs.query as ReturnType<typeof vi.fn>).mockResolvedValue([
+        { id: 9, windowId: 7, url: 'https://my.bank.example/a', title: 'Bank', incognito, groupId: -1 },
+      ]);
+
+      await expect(addCurrentTabToSession('sess-1')).rejects.toThrow(/Excluded URLs/);
+      expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+  });
+
   describe('concurrent tab changes', () => {
     const makeTab = (id: number) => ({
       id,

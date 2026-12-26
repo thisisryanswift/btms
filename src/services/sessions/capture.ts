@@ -35,6 +35,12 @@ export function compileExcludePattern(pattern: string): RegExp | null {
   return new RegExp(escaped);
 }
 
+/** Build the check for the "Excluded URLs" setting */
+export function createUrlExcluder(patterns: string[]): (url: string) => boolean {
+  const compiled = patterns.map(compileExcludePattern).filter((re): re is RegExp => re !== null);
+  return (url) => compiled.some((re) => re.test(url));
+}
+
 /**
  * Capture open browser windows and their tabs.
  * Defaults to `scope: 'current'` (single current normal window).
@@ -64,9 +70,7 @@ export async function captureWindows(
       });
     }
 
-    const compiledExcludes = excludeUrls
-      .map(compileExcludePattern)
-      .filter((re): re is RegExp => re !== null);
+    const isExcluded = createUrlExcluder(excludeUrls);
 
     const tabGroupIdNone = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
     const groupCache = new Map<number, { color?: string; title?: string } | null>();
@@ -86,7 +90,7 @@ export async function captureWindows(
         if (tab.id === undefined || !tab.url || !tab.title) continue;
         if (excludeIncognito && tab.incognito) continue;
 
-        if (compiledExcludes.length > 0 && compiledExcludes.some((re) => re.test(tab.url!))) {
+        if (isExcluded(tab.url)) {
           continue;
         }
 

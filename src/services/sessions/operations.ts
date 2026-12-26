@@ -2,7 +2,7 @@ import type { Session, SessionTab, SessionWindow } from '../../types/session';
 import { addSession, getSession, updateSession } from '../../lib/storage';
 import { generateSessionId } from '../../lib/uuid';
 import { SettingsService } from '../SettingsService';
-import { captureWindows, type CaptureScope } from './capture';
+import { captureWindows, createUrlExcluder, type CaptureScope } from './capture';
 import { isSafeUrl } from './urlValidation';
 
 export interface SaveSessionOptions {
@@ -273,11 +273,12 @@ export async function addCurrentTabToSession(sessionId: string): Promise<Session
   }
 
   const incognito = Boolean(activeTab.incognito);
-  if (incognito) {
-    const { privacy } = await SettingsService.getInstance().getSettings();
-    if (!privacy.saveIncognito) {
-      throw new Error('Turn on "Include Incognito Windows" in Settings to save private tabs');
-    }
+  const { privacy } = await SettingsService.getInstance().getSettings();
+  if (incognito && !privacy.saveIncognito) {
+    throw new Error('Turn on "Include Incognito Windows" in Settings to save private tabs');
+  }
+  if (createUrlExcluder(privacy.excludeUrls)(activeTab.url)) {
+    throw new Error('This tab matches your "Excluded URLs" in Settings, so it was not saved');
   }
 
   const tabGroupIdNone = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
