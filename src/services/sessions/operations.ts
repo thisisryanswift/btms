@@ -263,11 +263,21 @@ async function changeTab(
 
 /**
  * Append the currently active tab to an existing Session and bump `updatedAt`.
+ * Private and regular tabs never share a saved window: a private URL in a
+ * regular one would be restored outside Incognito.
  */
 export async function addCurrentTabToSession(sessionId: string): Promise<Session> {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!activeTab || activeTab.id === undefined || !activeTab.url || !activeTab.title) {
     throw new Error('No active tab available to add');
+  }
+
+  const incognito = Boolean(activeTab.incognito);
+  if (incognito) {
+    const { privacy } = await SettingsService.getInstance().getSettings();
+    if (!privacy.saveIncognito) {
+      throw new Error('Turn on "Include Incognito Windows" in Settings to save private tabs');
+    }
   }
 
   const tabGroupIdNone = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
@@ -297,19 +307,20 @@ export async function addCurrentTabToSession(sessionId: string): Promise<Session
   }
 
   return changeSessionWindows(sessionId, (windows) => {
-    if (windows.length === 0) {
+    const windowIndex = windows.findIndex((w) => Boolean(w.incognito) === incognito);
+    if (windowIndex === -1) {
       return [
+        ...windows,
         {
           id: activeTab.windowId ?? 0,
-          focused: true,
-          incognito: activeTab.incognito || false,
+          focused: windows.length === 0,
+          incognito,
           state: 'normal',
           tabs: [newTab],
         },
       ];
     }
-    const [first, ...others] = windows;
-    return [{ ...first, tabs: [...first.tabs, newTab] }, ...others];
+    return windows.map((w, i) => (i === windowIndex ? { ...w, tabs: [...w.tabs, newTab] } : w));
   });
 }
 

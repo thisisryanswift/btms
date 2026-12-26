@@ -9,7 +9,7 @@ import {
 } from '../services/sessions/operations';
 import { SESSIONS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../lib/constants';
 import { DEFAULT_SETTINGS } from '../types/settings';
-import type { Session } from '../types/session';
+import type { Session, SessionWindow } from '../types/session';
 
 describe('session operations service', () => {
   let localStore: Record<string, unknown>;
@@ -392,6 +392,89 @@ describe('session operations service', () => {
         url: 'https://second.example.com',
         title: 'Second',
       });
+    });
+  });
+
+  describe('addCurrentTabToSession with incognito tabs', () => {
+    const makeWindow = (url: string, incognito: boolean): SessionWindow => ({
+      id: 1,
+      focused: true,
+      incognito,
+      state: 'normal',
+      tabs: [{ id: 1, index: 0, url, title: url, pinned: false, active: true }],
+    });
+
+    const storeSession = (...windows: SessionWindow[]) => {
+      localStore[SESSIONS_STORAGE_KEY] = [
+        {
+          id: 'sess-1',
+          name: 'Mixed',
+          tags: [],
+          windows,
+          tabCount: windows.length,
+          windowCount: windows.length,
+          createdAt: 1000,
+          updatedAt: 1000,
+        } satisfies Session,
+      ];
+    };
+
+    const setActiveTab = (url: string, incognito: boolean) => {
+      (chrome.tabs.query as ReturnType<typeof vi.fn>).mockResolvedValue([
+        { id: 99, windowId: 7, index: 0, url, title: 'Active', active: true, incognito, groupId: -1 },
+      ]);
+    };
+
+    const allowIncognito = () => {
+      syncStore[SETTINGS_STORAGE_KEY] = {
+        ...structuredClone(DEFAULT_SETTINGS),
+        privacy: { excludeUrls: [], saveIncognito: true },
+      };
+    };
+
+    const layout = (session: Session) =>
+      session.windows.map((w) => [w.incognito, w.tabs.map((t) => t.url)]);
+
+    it('refuses an incognito tab while "Include Incognito Windows" is off', async () => {
+      storeSession(makeWindow('https://regular.example.com', false));
+      setActiveTab('https://private.example.com', true);
+
+      await expect(addCurrentTabToSession('sess-1')).rejects.toThrow(/Include Incognito Windows/);
+      expect(chrome.storage.local.set).not.toHaveBeenCalled();
+    });
+
+    it('puts an allowed incognito tab in a private window of its own', async () => {
+      allowIncognito();
+      storeSession(makeWindow('https://regular.example.com', false));
+      setActiveTab('https://private.example.com', true);
+
+      const updated = await addCurrentTabToSession('sess-1');
+
+      expect(layout(updated)).toEqual([
+        [false, ['https://regular.example.com']],
+        [true, ['https://private.example.com']],
+      ]);
+      expect(updated).toMatchObject({ tabCount: 2, windowCount: 2 });
+      // Restore gives focus to one window only
+      expect(updated.windows.map((w) => w.focused)).toEqual([true, false]);
+    });
+
+    it('reuses a saved private window, and keeps regular tabs out of it', async () => {
+      allowIncognito();
+      storeSession(
+        makeWindow('https://private.example.com', true),
+        makeWindow('https://regular.example.com', false)
+      );
+
+      setActiveTab('https://private-2.example.com', true);
+      await addCurrentTabToSession('sess-1');
+      setActiveTab('https://regular-2.example.com', false);
+      const updated = await addCurrentTabToSession('sess-1');
+
+      expect(layout(updated)).toEqual([
+        [true, ['https://private.example.com', 'https://private-2.example.com']],
+        [false, ['https://regular.example.com', 'https://regular-2.example.com']],
+      ]);
     });
   });
 
