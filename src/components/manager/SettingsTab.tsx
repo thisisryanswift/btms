@@ -10,13 +10,15 @@ import { ChromeAIService } from '../../services/ai/ChromeAIService';
 import {
   getOriginPattern,
   OpenAICompatibleAIService,
+  type LocalEndpointConfig,
   type TestConnectionResult,
 } from '../../services/ai/OpenAICompatibleAIService';
-import { downloadFile } from '../../lib/download';
+import { downloadJson, generateDatedFilename } from '../../lib/download';
+import { getErrorMessage } from '../../lib/errors';
 import type { BTMSSettings, DeepPartial } from '../../types/settings';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Spinner } from './Spinner';
-import { ToggleSwitch } from './ToggleSwitch';
+import { ToggleRow } from './ToggleSwitch';
 import type { NotifyFn } from './Toast';
 
 interface SettingsTabProps {
@@ -30,16 +32,35 @@ interface ChromeAIStatusState {
   reason?: string;
 }
 
-async function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsText(file);
-  });
+const EMPTY_ENDPOINT: LocalEndpointConfig = { baseUrl: '', model: '', apiKey: '' };
+
+const ENDPOINT_FIELDS = [
+  {
+    key: 'baseUrl',
+    id: 'local-base-url',
+    label: 'Base URL',
+    type: 'text',
+    placeholder: 'http://localhost:11434/v1',
+  },
+  { key: 'model', id: 'local-model', label: 'Model', type: 'text', placeholder: 'qwen2.5:7b' },
+  {
+    key: 'apiKey',
+    id: 'local-api-key',
+    label: 'API Key (optional)',
+    type: 'password',
+    placeholder: 'Optional bearer token',
+  },
+] as const;
+
+/** Returns a function that runs only the last callback given within `delayMs` */
+function useDebounced(delayMs: number) {
+  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  return (callback: () => void) => {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(callback, delayMs);
+  };
 }
 
 function getExtensionVersion(): string {
@@ -61,19 +82,16 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
   const [excludeUrlsText, setExcludeUrlsText] = useState('');
   const lastSavedExcludeKeyRef = useRef<string>('');
 
-  const [localBaseUrl, setLocalBaseUrl] = useState('');
-  const [localModel, setLocalModel] = useState('');
-  const [localApiKey, setLocalApiKey] = useState('');
+  const [endpoint, setEndpoint] = useState<LocalEndpointConfig>(EMPTY_ENDPOINT);
   const lastSavedEndpointKeyRef = useRef<string>('');
 
   const [intervalMinutes, setIntervalMinutes] = useState(15);
   const [maxSnapshots, setMaxSnapshots] = useState(20);
 
-  // Timers for debounced writes
-  const excludeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const endpointTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const intervalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const maxSnapshotsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveExcludeUrlsLater = useDebounced(400);
+  const saveEndpointLater = useDebounced(400);
+  const saveIntervalLater = useDebounced(300);
+  const saveMaxSnapshotsLater = useDebounced(300);
 
   // Live Chrome AI status
   const [chromeAIStatus, setChromeAIStatus] = useState<ChromeAIStatusState>({
@@ -103,24 +121,12 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
     const incomingEndpointKey = JSON.stringify(settings.ai.localEndpoint);
     if (incomingEndpointKey !== lastSavedEndpointKeyRef.current) {
       lastSavedEndpointKeyRef.current = incomingEndpointKey;
-      setLocalBaseUrl(settings.ai.localEndpoint.baseUrl);
-      setLocalModel(settings.ai.localEndpoint.model);
-      setLocalApiKey(settings.ai.localEndpoint.apiKey);
+      setEndpoint(settings.ai.localEndpoint);
     }
 
     setIntervalMinutes(settings.snapshots.intervalMinutes);
     setMaxSnapshots(settings.snapshots.maxSnapshots);
   }, [settings]);
-
-  // Clear timers on unmount
-  useEffect(() => {
-    return () => {
-      if (excludeTimerRef.current) clearTimeout(excludeTimerRef.current);
-      if (endpointTimerRef.current) clearTimeout(endpointTimerRef.current);
-      if (intervalTimerRef.current) clearTimeout(intervalTimerRef.current);
-      if (maxSnapshotsTimerRef.current) clearTimeout(maxSnapshotsTimerRef.current);
-    };
-  }, []);
 
   const refreshChromeAIStatus = useCallback(async () => {
     setChromeAIStatus((prev) => ({ ...prev, checking: true }));
@@ -137,7 +143,7 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
         checking: false,
         available: false,
         status: 'error',
-        reason: error instanceof Error ? error.message : 'Unable to check Chrome AI status',
+        reason: getErrorMessage(error, 'Unable to check Chrome AI status'),
       });
     }
   }, []);
@@ -152,12 +158,12 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
     let cancelled = false;
 
     const checkPermission = async () => {
-      const origin = getOriginPattern(localBaseUrl);
+      const origin = getOriginPattern(endpoint.baseUrl);
       if (!origin) {
         if (!cancelled) setHasHostPermission(false);
         return;
       }
-      const granted = await OpenAICompatibleAIService.getInstance().hasHostPermission(localBaseUrl);
+      const granted = await OpenAICompatibleAIService.getInstance().hasHostPermission(endpoint.baseUrl);
       if (!cancelled) setHasHostPermission(granted);
     };
 
@@ -165,14 +171,14 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
     return () => {
       cancelled = true;
     };
-  }, [settings?.ai.provider, localBaseUrl]);
+  }, [settings?.ai.provider, endpoint.baseUrl]);
 
   const applySettingUpdate = useCallback(
     (updates: DeepPartial<BTMSSettings>) => {
       updateSettingsMutation.mutate(updates, {
         onError: (error) => {
           onNotify(
-            `Failed to save settings: ${error instanceof Error ? error.message : 'Unknown error'}`,
+            `Failed to save settings: ${getErrorMessage(error)}`,
             'error'
           );
         },
@@ -183,52 +189,43 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
 
   const handleExcludeUrlsChange = (value: string) => {
     setExcludeUrlsText(value);
-    if (excludeTimerRef.current) clearTimeout(excludeTimerRef.current);
-
-    excludeTimerRef.current = setTimeout(() => {
+    saveExcludeUrlsLater(() => {
       const parsed = value
         .split('\n')
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
       lastSavedExcludeKeyRef.current = JSON.stringify(parsed);
       applySettingUpdate({ privacy: { excludeUrls: parsed } });
-    }, 400);
+    });
   };
 
-  const scheduleEndpointSave = (next: { baseUrl: string; model: string; apiKey: string }) => {
-    if (endpointTimerRef.current) clearTimeout(endpointTimerRef.current);
+  const handleEndpointChange = (next: LocalEndpointConfig) => {
+    setEndpoint(next);
     setTestResult(null);
-
-    endpointTimerRef.current = setTimeout(() => {
+    saveEndpointLater(() => {
       lastSavedEndpointKeyRef.current = JSON.stringify(next);
       applySettingUpdate({ ai: { localEndpoint: next } });
-    }, 400);
+    });
   };
 
   const handleIntervalChange = (value: number) => {
     setIntervalMinutes(value);
-    if (intervalTimerRef.current) clearTimeout(intervalTimerRef.current);
-    intervalTimerRef.current = setTimeout(() => {
-      applySettingUpdate({ snapshots: { intervalMinutes: value } });
-    }, 300);
+    saveIntervalLater(() => applySettingUpdate({ snapshots: { intervalMinutes: value } }));
   };
 
   const handleMaxSnapshotsChange = (value: number) => {
     setMaxSnapshots(value);
-    if (maxSnapshotsTimerRef.current) clearTimeout(maxSnapshotsTimerRef.current);
-    maxSnapshotsTimerRef.current = setTimeout(() => {
-      applySettingUpdate({ snapshots: { maxSnapshots: value } });
-    }, 300);
+    saveMaxSnapshotsLater(() => applySettingUpdate({ snapshots: { maxSnapshots: value } }));
   };
 
   const handleGrantHostPermission = async () => {
-    const origin = getOriginPattern(localBaseUrl);
+    const origin = getOriginPattern(endpoint.baseUrl);
     if (!origin) {
       onNotify('Enter a valid http:// or https:// Base URL first.', 'error');
       return;
     }
 
-    const granted = await OpenAICompatibleAIService.getInstance().requestHostPermission(localBaseUrl);
+    const granted = await OpenAICompatibleAIService.getInstance().requestHostPermission(endpoint.baseUrl);
     setHasHostPermission(granted);
     if (granted) {
       onNotify(`Host permission granted for ${origin}.`, 'success');
@@ -242,11 +239,7 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
     setTestResult(null);
     try {
       const result = await OpenAICompatibleAIService.getInstance().testConnection(
-        {
-          baseUrl: localBaseUrl,
-          model: localModel,
-          apiKey: localApiKey,
-        },
+        endpoint,
         { requestPermission: true }
       );
       setTestResult(result);
@@ -267,15 +260,11 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
   const handleExportSettings = async () => {
     try {
       const jsonString = await exportSettingsMutation.mutateAsync();
-      downloadFile({
-        content: jsonString,
-        filename: `btms-settings-${new Date().toISOString().split('T')[0]}.json`,
-        mimeType: 'application/json',
-      });
+      downloadJson(jsonString, generateDatedFilename('btms-settings'));
       onNotify('Exported settings to JSON.', 'success');
     } catch (error) {
       onNotify(
-        `Failed to export settings: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to export settings: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -288,12 +277,12 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
     if (!file) return;
 
     try {
-      const jsonString = await readFileAsText(file);
+      const jsonString = await file.text();
       await importSettingsMutation.mutateAsync(jsonString);
       onNotify('Settings imported successfully.', 'success');
     } catch (error) {
       onNotify(
-        `Failed to import settings: ${error instanceof Error ? error.message : 'Invalid JSON file'}`,
+        `Failed to import settings: ${getErrorMessage(error, 'Invalid JSON file')}`,
         'error'
       );
     }
@@ -305,7 +294,7 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
       onNotify('Settings reset to defaults.', 'success');
     } catch (error) {
       onNotify(
-        `Failed to reset settings: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to reset settings: ${getErrorMessage(error)}`,
         'error'
       );
     } finally {
@@ -322,7 +311,7 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
   }
 
   const extensionVersion = getExtensionVersion();
-  const originPattern = getOriginPattern(localBaseUrl);
+  const originPattern = getOriginPattern(endpoint.baseUrl);
 
   return (
     <div className="space-y-6">
@@ -388,56 +377,33 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-4 border-t border-gray-100 pt-4 dark:border-gray-700">
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">Lazy Restore</p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Reopen tabs in a discarded state until clicked to reduce memory usage.
-            </p>
-          </div>
-          <ToggleSwitch
-            label="Lazy Restore"
-            checked={settings.restore.lazyLoad}
-            onChange={(checked) => applySettingUpdate({ restore: { lazyLoad: checked } })}
-          />
-        </div>
+        <ToggleRow
+          label="Lazy Restore"
+          description="Reopen tabs in a discarded state until clicked to reduce memory usage."
+          checked={settings.restore.lazyLoad}
+          onChange={(checked) => applySettingUpdate({ restore: { lazyLoad: checked } })}
+          divider
+        />
 
-        <div className="flex items-center justify-between gap-4 border-t border-gray-100 pt-4 dark:border-gray-700">
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Restore Tab Groups
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Recreate saved Tab Group titles and colors when restoring a Session.
-            </p>
-          </div>
-          <ToggleSwitch
-            label="Restore Tab Groups"
-            checked={settings.restore.restoreTabGroups}
-            onChange={(checked) => applySettingUpdate({ restore: { restoreTabGroups: checked } })}
-          />
-        </div>
+        <ToggleRow
+          label="Restore Tab Groups"
+          description="Recreate saved Tab Group titles and colors when restoring a Session."
+          checked={settings.restore.restoreTabGroups}
+          onChange={(checked) => applySettingUpdate({ restore: { restoreTabGroups: checked } })}
+          divider
+        />
       </section>
 
       {/* AI Enrichment */}
       <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800 space-y-5">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">AI Enrichment</h2>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Automatic AI Enrichment
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Generate a Session name, summary, and tags asynchronously after saving.
-            </p>
-          </div>
-          <ToggleSwitch
-            label="Automatic AI Enrichment"
-            checked={settings.ai.autoEnrich}
-            onChange={(checked) => applySettingUpdate({ ai: { autoEnrich: checked } })}
-          />
-        </div>
+        <ToggleRow
+          label="Automatic AI Enrichment"
+          description="Generate a Session name, summary, and tags asynchronously after saving."
+          checked={settings.ai.autoEnrich}
+          onChange={(checked) => applySettingUpdate({ ai: { autoEnrich: checked } })}
+        />
 
         <div className="flex flex-col gap-3 border-t border-gray-100 pt-4 sm:flex-row sm:items-center sm:justify-between dark:border-gray-700">
           <div>
@@ -503,80 +469,24 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
         {/* Local OpenAI-Compatible Endpoint Configuration */}
         {settings.ai.provider === 'local' && (
           <div className="space-y-4 rounded-md border border-gray-200 bg-gray-50/70 p-4 dark:border-gray-700 dark:bg-gray-900/40">
-            <div>
-              <label
-                htmlFor="local-base-url"
-                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Base URL
-              </label>
-              <input
-                id="local-base-url"
-                type="text"
-                value={localBaseUrl}
-                onChange={(e) => {
-                  const nextBaseUrl = e.target.value;
-                  setLocalBaseUrl(nextBaseUrl);
-                  scheduleEndpointSave({
-                    baseUrl: nextBaseUrl,
-                    model: localModel,
-                    apiKey: localApiKey,
-                  });
-                }}
-                placeholder="http://localhost:11434/v1"
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="local-model"
-                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Model
-              </label>
-              <input
-                id="local-model"
-                type="text"
-                value={localModel}
-                onChange={(e) => {
-                  const nextModel = e.target.value;
-                  setLocalModel(nextModel);
-                  scheduleEndpointSave({
-                    baseUrl: localBaseUrl,
-                    model: nextModel,
-                    apiKey: localApiKey,
-                  });
-                }}
-                placeholder="qwen2.5:7b"
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="local-api-key"
-                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                API Key (optional)
-              </label>
-              <input
-                id="local-api-key"
-                type="password"
-                value={localApiKey}
-                onChange={(e) => {
-                  const nextApiKey = e.target.value;
-                  setLocalApiKey(nextApiKey);
-                  scheduleEndpointSave({
-                    baseUrl: localBaseUrl,
-                    model: localModel,
-                    apiKey: nextApiKey,
-                  });
-                }}
-                placeholder="Optional bearer token"
-                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
-              />
-            </div>
+            {ENDPOINT_FIELDS.map((field) => (
+              <div key={field.key}>
+                <label
+                  htmlFor={field.id}
+                  className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  {field.label}
+                </label>
+                <input
+                  id={field.id}
+                  type={field.type}
+                  value={endpoint[field.key]}
+                  onChange={(e) => handleEndpointChange({ ...endpoint, [field.key]: e.target.value })}
+                  placeholder={field.placeholder}
+                  className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100"
+                />
+              </div>
+            ))}
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
@@ -620,21 +530,12 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
       <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800 space-y-5">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Snapshots</h2>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Enable Automatic Snapshots
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Automatically capture recovery Snapshots separately from your saved Sessions.
-            </p>
-          </div>
-          <ToggleSwitch
-            label="Enable Automatic Snapshots"
-            checked={settings.snapshots.enabled}
-            onChange={(checked) => applySettingUpdate({ snapshots: { enabled: checked } })}
-          />
-        </div>
+        <ToggleRow
+          label="Enable Automatic Snapshots"
+          description="Automatically capture recovery Snapshots separately from your saved Sessions."
+          checked={settings.snapshots.enabled}
+          onChange={(checked) => applySettingUpdate({ snapshots: { enabled: checked } })}
+        />
 
         {settings.snapshots.enabled && (
           <div className="space-y-5 border-t border-gray-100 pt-4 dark:border-gray-700">
@@ -692,21 +593,12 @@ export function SettingsTab({ onNotify }: SettingsTabProps) {
       <section className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-800 space-y-5">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Privacy</h2>
 
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Include Incognito Windows
-            </p>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Allow capturing tabs from incognito windows when saving Sessions or Snapshots.
-            </p>
-          </div>
-          <ToggleSwitch
-            label="Include Incognito Windows"
-            checked={settings.privacy.saveIncognito}
-            onChange={(checked) => applySettingUpdate({ privacy: { saveIncognito: checked } })}
-          />
-        </div>
+        <ToggleRow
+          label="Include Incognito Windows"
+          description="Allow capturing tabs from incognito windows when saving Sessions or Snapshots."
+          checked={settings.privacy.saveIncognito}
+          onChange={(checked) => applySettingUpdate({ privacy: { saveIncognito: checked } })}
+        />
 
         <div className="border-t border-gray-100 pt-4 dark:border-gray-700">
           <label

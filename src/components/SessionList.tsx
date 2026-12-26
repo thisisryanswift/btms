@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import type { Session } from '../types/session';
 import {
   useAddCurrentTabToSession,
@@ -8,7 +8,11 @@ import {
   useUpdateSessionWithCurrentWindow,
 } from '../hooks/useSessionMutations';
 import { useSessionEnrichment } from '../hooks/useAI';
-import { downloadFile, generateExportFilename } from '../lib/download';
+import { useSessionFilters } from '../hooks/useSessionFilters';
+import { downloadJson, generateExportFilename } from '../lib/download';
+import { getErrorMessage } from '../lib/errors';
+import { serializeSessions } from '../services/ImportExportService';
+import type { RestoreTarget } from '../services/sessions/restore';
 import { SearchBar } from './SearchBar';
 import { FilterControls } from './FilterControls';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -32,8 +36,16 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
   const { enrichSession, enrichingSessionIds } = useSessionEnrichment();
 
   const [expandedSession, setExpandedSession] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const {
+    searchQuery,
+    setSearchQuery,
+    selectedTags,
+    availableTags,
+    toggleTag,
+    filteredSessions,
+    hasActiveFilters,
+    clearFilters,
+  } = useSessionFilters(sessions);
 
   // Edit modal state
   const [editSession, setEditSession] = useState<Session | null>(null);
@@ -42,64 +54,20 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
   // Confirm delete dialog state
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
-  const availableTags = useMemo(() => {
-    const tags = new Set<string>();
-    sessions.forEach((s) => s.tags.forEach((t) => tags.add(t)));
-    return Array.from(tags).sort();
-  }, [sessions]);
-
-  // A tag that no longer exists has no button to deselect it, so it must not keep filtering
-  const activeTags = useMemo(
-    () => selectedTags.filter((tag) => availableTags.includes(tag)),
-    [selectedTags, availableTags]
-  );
-
-  const filteredSessions = useMemo(() => {
-    let result = sessions;
-
-    const trimmedQuery = searchQuery.trim().toLowerCase();
-    if (trimmedQuery) {
-      result = result.filter(
-        (session) =>
-          session.name.toLowerCase().includes(trimmedQuery) ||
-          session.summary?.toLowerCase().includes(trimmedQuery) ||
-          session.tags.some((tag) => tag.toLowerCase().includes(trimmedQuery)) ||
-          session.windows.some((window) =>
-            window.tabs.some(
-              (tab) =>
-                tab.title.toLowerCase().includes(trimmedQuery) ||
-                tab.url.toLowerCase().includes(trimmedQuery)
-            )
-          )
-      );
-    }
-
-    if (activeTags.length > 0) {
-      result = result.filter((s) => activeTags.every((t) => s.tags.includes(t)));
-    }
-
-    return result;
-  }, [sessions, searchQuery, activeTags]);
-
-  const hasActiveFilters = searchQuery.trim().length > 0 || activeTags.length > 0;
-
   const handleToggleExpanded = useCallback((sessionId: string) => {
     setExpandedSession((prev) => (prev === sessionId ? null : sessionId));
   }, []);
 
-  const handleRestoreNewWindow = useCallback(
-    (sessionId: string) => {
+  const restoreTo = useCallback(
+    (sessionId: string, target: RestoreTarget, describe: (name: string) => string) => {
       restoreSession.mutate(
-        { id: sessionId, options: { target: 'new-window' } },
+        { id: sessionId, options: { target } },
         {
           onSuccess: (result) => {
-            onNotify?.(`Restored "${result.session.name}"`, 'success');
+            onNotify?.(describe(result.session.name), 'success');
           },
           onError: (error) => {
-            onNotify?.(
-              error instanceof Error ? `Restore failed: ${error.message}` : 'Failed to restore Session',
-              'error'
-            );
+            onNotify?.(`Restore failed: ${getErrorMessage(error)}`, 'error');
           },
         }
       );
@@ -107,24 +75,15 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
     [restoreSession, onNotify]
   );
 
+  const handleRestoreNewWindow = useCallback(
+    (sessionId: string) => restoreTo(sessionId, 'new-window', (name) => `Restored "${name}"`),
+    [restoreTo]
+  );
+
   const handleRestoreInCurrentWindow = useCallback(
-    (sessionId: string) => {
-      restoreSession.mutate(
-        { id: sessionId, options: { target: 'current-window' } },
-        {
-          onSuccess: (result) => {
-            onNotify?.(`Opened "${result.session.name}" in current window`, 'success');
-          },
-          onError: (error) => {
-            onNotify?.(
-              error instanceof Error ? `Restore failed: ${error.message}` : 'Failed to restore Session',
-              'error'
-            );
-          },
-        }
-      );
-    },
-    [restoreSession, onNotify]
+    (sessionId: string) =>
+      restoreTo(sessionId, 'current-window', (name) => `Opened "${name}" in current window`),
+    [restoreTo]
   );
 
   const handleUpdateWithCurrentWindow = useCallback(
@@ -135,7 +94,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
         },
         onError: (error) => {
           onNotify?.(
-            error instanceof Error ? error.message : 'Failed to update Session',
+            getErrorMessage(error, 'Failed to update Session'),
             'error'
           );
         },
@@ -152,7 +111,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
         },
         onError: (error) => {
           onNotify?.(
-            error instanceof Error ? error.message : 'Failed to add current tab',
+            getErrorMessage(error, 'Failed to add current tab'),
             'error'
           );
         },
@@ -176,18 +135,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
 
   const handleExportSession = useCallback(
     (session: Session) => {
-      const exportData = {
-        version: '1.0.0',
-        exportDate: new Date().toISOString(),
-        totalSessions: 1,
-        sessions: [session],
-      };
-
-      downloadFile({
-        content: JSON.stringify(exportData, null, 2),
-        filename: generateExportFilename(session.name),
-        mimeType: 'application/json',
-      });
+      downloadJson(serializeSessions([session]), generateExportFilename(session.name));
       onNotify?.(`Exported "${session.name}"`, 'success');
     },
     [onNotify]
@@ -208,7 +156,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
           },
           onError: (error) => {
             onNotify?.(
-              error instanceof Error ? error.message : 'Failed to update Session',
+              getErrorMessage(error, 'Failed to update Session'),
               'error'
             );
           },
@@ -230,24 +178,13 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
       },
       onError: (error) => {
         onNotify?.(
-          error instanceof Error ? error.message : 'Failed to delete Session',
+          getErrorMessage(error, 'Failed to delete Session'),
           'error'
         );
       },
     });
     setPendingDeleteId(null);
   }, [pendingDeleteId, deleteSession, onNotify]);
-
-  const handleToggleTag = useCallback((tag: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
-  }, []);
-
-  const handleClearFilters = useCallback(() => {
-    setSearchQuery('');
-    setSelectedTags([]);
-  }, []);
 
   return (
     <section className="flex flex-col flex-1 min-h-0" aria-label="Sessions">
@@ -261,7 +198,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
         <FilterControls
           availableTags={availableTags}
           selectedTags={selectedTags}
-          onToggleTag={handleToggleTag}
+          onToggleTag={toggleTag}
         />
       </div>
 
@@ -307,7 +244,7 @@ export function SessionList({ sessions, isLoading, onNotify }: SessionListProps)
             {hasActiveFilters && (
               <button
                 type="button"
-                onClick={handleClearFilters}
+                onClick={clearFilters}
                 className="mt-3 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 rounded-md transition-colors"
               >
                 Clear filters

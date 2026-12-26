@@ -256,7 +256,7 @@ describe('SidePanelApp', () => {
     const enrichSpy = vi
       .spyOn(enrichmentModule, 'enrichSessionInBackground')
       .mockResolvedValue(session);
-    const downloadSpy = vi.spyOn(downloadModule, 'downloadFile').mockImplementation(() => {});
+    const downloadSpy = vi.spyOn(downloadModule, 'downloadJson').mockImplementation(() => {});
 
     renderSidePanel(queryClient);
     await waitFor(() => expect(screen.getByText('Morning Research')).toBeInTheDocument());
@@ -297,7 +297,8 @@ describe('SidePanelApp', () => {
     openMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Export JSON' }));
     expect(downloadSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ mimeType: 'application/json' })
+      expect.stringContaining(session.name),
+      expect.stringMatching(/^btms-session-morning_research-.*\.json$/)
     );
 
     // Delete via ConfirmDialog

@@ -6,6 +6,7 @@ import { useApplyTheme } from '../hooks/useApplyTheme';
 import { enrichSessionInBackground } from '../services/ai/enrichment';
 import type { CaptureScope } from '../services/sessions/capture';
 import type { Session } from '../types/session';
+import { getErrorMessage } from '../lib/errors';
 import { SessionList } from './SessionList';
 import { Toast, type ToastMessage, type ToastVariant } from './sidepanel/Toast';
 
@@ -61,7 +62,7 @@ export function SidePanelApp() {
         },
         onError: (error) => {
           showToast(
-            error instanceof Error ? error.message : 'Failed to save Session',
+            getErrorMessage(error, 'Failed to save Session'),
             'error'
           );
         },
@@ -81,7 +82,7 @@ export function SidePanelApp() {
         },
         onError: (error) => {
           showToast(
-            error instanceof Error ? error.message : 'Failed to save and close Session',
+            getErrorMessage(error, 'Failed to save and close Session'),
             'error'
           );
         },

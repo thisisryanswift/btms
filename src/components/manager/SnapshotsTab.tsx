@@ -8,9 +8,11 @@ import {
 } from '../../hooks/useSnapshots';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SessionItemSkeleton } from '../Skeleton';
+import { useToggleSet } from '../../hooks/useToggleSet';
 import { formatSmartDate } from '../../lib/datetime';
+import { getErrorMessage } from '../../lib/errors';
 import type { Snapshot, SnapshotTrigger } from '../../types/session';
-import { getTabGroupBadgeClass } from './tabGroupColors';
+import { SavedTabList } from './SavedTabList';
 import type { NotifyFn } from './Toast';
 
 interface SnapshotsTabProps {
@@ -43,7 +45,7 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
   const clearSnapshotsMutation = useClearSnapshots();
 
   const [triggerFilter, setTriggerFilter] = useState<'all' | SnapshotTrigger>('all');
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [expandedIds, toggleExpanded] = useToggleSet();
   const [confirmState, setConfirmState] = useState<
     { mode: 'single'; snapshot: Snapshot } | { mode: 'clear' } | null
   >(null);
@@ -56,18 +58,6 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
     return [...filtered].sort((a, b) => b.createdAt - a.createdAt);
   }, [snapshots, triggerFilter]);
 
-  const handleToggleExpand = (id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  };
-
   const handleRestore = async (snapshot: Snapshot) => {
     try {
       await restoreSnapshotMutation.mutateAsync(snapshot.id);
@@ -77,7 +67,7 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
       );
     } catch (error) {
       onNotify(
-        `Failed to restore Snapshot: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to restore Snapshot: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -89,7 +79,7 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
       onNotify(`Promoted to Session "${session.name}".`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to promote Snapshot: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to promote Snapshot: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -108,23 +98,11 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
       }
     } catch (error) {
       onNotify(
-        `Failed to remove Snapshot: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to remove Snapshot: ${getErrorMessage(error)}`,
         'error'
       );
     } finally {
       setConfirmState(null);
-    }
-  };
-
-  const handleOpenSingleTab = async (url: string, title: string) => {
-    try {
-      await chrome.tabs.create({ url, active: false });
-      onNotify(`Opened "${title}" in a background tab.`, 'info');
-    } catch (error) {
-      onNotify(
-        `Failed to open tab: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        'error'
-      );
     }
   };
 
@@ -252,7 +230,7 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleToggleExpand(snapshot.id)}
+                      onClick={() => toggleExpanded(snapshot.id)}
                       aria-expanded={isExpanded}
                       className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                     >
@@ -270,74 +248,7 @@ export function SnapshotsTab({ onNotify }: SnapshotsTabProps) {
 
                 {isExpanded && (
                   <div className="border-t border-gray-100 bg-gray-50/70 px-4 py-3 dark:border-gray-700 dark:bg-gray-900/40 sm:px-5">
-                    <div className="space-y-4">
-                      {snapshot.windows.map((win, windowIndex) => (
-                        <div key={`${snapshot.id}-win-${windowIndex}`} className="space-y-1.5">
-                          {snapshot.windows.length > 1 && (
-                            <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                              Window {windowIndex + 1} ({win.tabs.length} tabs)
-                            </h3>
-                          )}
-                          <ul className="divide-y divide-gray-200 rounded-md border border-gray-200 bg-white dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800">
-                            {win.tabs.map((tab, tabIndex) => {
-                              const hasGroup =
-                                typeof tab.groupId === 'number' && tab.groupId !== -1;
-
-                              return (
-                                <li
-                                  key={`${snapshot.id}-${windowIndex}-${tabIndex}-${tab.url}`}
-                                  className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-                                >
-                                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                    {tab.favicon ? (
-                                      <img
-                                        src={tab.favicon}
-                                        alt=""
-                                        className="h-4 w-4 flex-shrink-0 rounded-sm"
-                                      />
-                                    ) : (
-                                      <span
-                                        aria-hidden="true"
-                                        className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-sm bg-gray-200 text-[10px] text-gray-500 dark:bg-gray-700 dark:text-gray-400"
-                                      >
-                                        •
-                                      </span>
-                                    )}
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <span className="truncate font-medium text-gray-900 dark:text-gray-100">
-                                          {tab.title || tab.url}
-                                        </span>
-                                        {hasGroup && (
-                                          <span
-                                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${getTabGroupBadgeClass(tab.groupColor)}`}
-                                          >
-                                            {tab.groupTitle || 'Tab Group'}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                                        {tab.url}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    aria-label={`Open tab ${tab.title || tab.url}`}
-                                    onClick={() =>
-                                      handleOpenSingleTab(tab.url, tab.title || tab.url)
-                                    }
-                                    className="rounded px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
-                                  >
-                                    Open
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      ))}
-                    </div>
+                    <SavedTabList windows={snapshot.windows} onNotify={onNotify} />
                   </div>
                 )}
               </article>

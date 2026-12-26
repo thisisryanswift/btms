@@ -1,6 +1,6 @@
 import type { Session, SessionTab, SessionWindow } from '../types/session';
 import { generatePrefixedSessionId } from '../lib/uuid';
-import { getSessions, updateSessions } from '../lib/storage';
+import { getSession, getSessions, updateSessions } from '../lib/storage';
 import { areWindowSetsEqual } from './recovery/liveState';
 import { isSafeUrl } from './sessions/urlValidation';
 
@@ -101,6 +101,20 @@ function sanitizeSession(rawSession: Record<string, unknown>, now: number): Sess
   return sanitized;
 }
 
+/** Export file contents, as read back by `importSessions` */
+export function serializeSessions(sessions: Session[]): string {
+  return JSON.stringify(
+    {
+      version: '1.0.0',
+      exportDate: new Date().toISOString(),
+      totalSessions: sessions.length,
+      sessions,
+    },
+    null,
+    2
+  );
+}
+
 /**
  * Service for importing and exporting session data
  * Uses centralized storage utilities for consistency
@@ -122,26 +136,7 @@ export class ImportExportService {
    */
   async exportSessions(): Promise<string> {
     try {
-      const sessions = await getSessions();
-
-      const exportData = {
-        version: '1.0.0',
-        exportDate: new Date().toISOString(),
-        totalSessions: sessions.length,
-        sessions: sessions.map((session) => ({
-          id: session.id,
-          name: session.name,
-          summary: session.summary,
-          tags: session.tags,
-          windows: session.windows,
-          tabCount: session.tabCount,
-          windowCount: session.windowCount,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-        })),
-      };
-
-      return JSON.stringify(exportData, null, 2);
+      return serializeSessions(await getSessions());
     } catch (error) {
       console.error('❌ Failed to export sessions:', error);
       throw new Error('Failed to export sessions');
@@ -152,33 +147,11 @@ export class ImportExportService {
    * Export a single session to JSON string
    */
   async exportSingleSession(sessionId: string): Promise<string> {
-    const sessions = await getSessions();
-    const session = sessions.find((s) => s.id === sessionId);
-
+    const session = await getSession(sessionId);
     if (!session) {
       throw new Error(`Session ${sessionId} not found`);
     }
-
-    const exportData = {
-      version: '1.0.0',
-      exportDate: new Date().toISOString(),
-      totalSessions: 1,
-      sessions: [
-        {
-          id: session.id,
-          name: session.name,
-          summary: session.summary,
-          tags: session.tags,
-          windows: session.windows,
-          tabCount: session.tabCount,
-          windowCount: session.windowCount,
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-        },
-      ],
-    };
-
-    return JSON.stringify(exportData, null, 2);
+    return serializeSessions([session]);
   }
 
   /**

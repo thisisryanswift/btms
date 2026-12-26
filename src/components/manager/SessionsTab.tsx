@@ -16,28 +16,20 @@ import { SearchBar } from '../SearchBar';
 import { FilterControls } from '../FilterControls';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { SessionItemSkeleton } from '../Skeleton';
+import { useSessionFilters } from '../../hooks/useSessionFilters';
+import { useToggleSet } from '../../hooks/useToggleSet';
 import { formatSmartDate } from '../../lib/datetime';
+import { getErrorMessage } from '../../lib/errors';
+import { parseTags } from '../../lib/tags';
 import type { Session, SessionTab } from '../../types/session';
 import { Spinner } from './Spinner';
-import { getTabGroupBadgeClass } from './tabGroupColors';
+import { SavedTabList } from './SavedTabList';
 import type { NotifyFn } from './Toast';
 
 type SortOption = 'newest' | 'oldest' | 'name' | 'tabs';
 
 interface SessionsTabProps {
   onNotify: NotifyFn;
-}
-
-async function readFileAsText(file: File): Promise<string> {
-  if (typeof file.text === 'function') {
-    return file.text();
-  }
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsText(file);
-  });
 }
 
 export function SessionsTab({ onNotify }: SessionsTabProps) {
@@ -51,11 +43,17 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
   const importSessionsMutation = useImportSessions();
   const { isSessionEnriching } = useSessionEnrichment();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const {
+    searchQuery,
+    setSearchQuery,
+    selectedTags,
+    availableTags,
+    toggleTag,
+    filteredSessions: matchingSessions,
+  } = useSessionFilters(sessions);
   const [sortBy, setSortBy] = useState<SortOption>('newest');
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, toggleSelected, setSelectedIds] = useToggleSet();
+  const [expandedIds, toggleExpanded] = useToggleSet();
 
   // Inline edit state
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -68,76 +66,23 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
     { mode: 'single'; session: Session } | { mode: 'bulk'; ids: string[] } | null
   >(null);
 
-  const availableTags = useMemo(() => {
-    const tags = new Set<string>();
-    for (const session of sessions) {
-      for (const tag of session.tags) {
-        tags.add(tag);
-      }
-    }
-    return Array.from(tags).sort((a, b) => a.localeCompare(b));
-  }, [sessions]);
-
-  // A tag that no longer exists has no button to deselect it, so it must not keep filtering
-  const activeTags = useMemo(
-    () => selectedTags.filter((tag) => availableTags.includes(tag)),
-    [selectedTags, availableTags]
+  const filteredSessions = useMemo(
+    () =>
+      [...matchingSessions].sort((a, b) => {
+        switch (sortBy) {
+          case 'oldest':
+            return a.createdAt - b.createdAt;
+          case 'name':
+            return a.name.localeCompare(b.name);
+          case 'tabs':
+            return b.tabCount - a.tabCount;
+          case 'newest':
+          default:
+            return b.createdAt - a.createdAt;
+        }
+      }),
+    [matchingSessions, sortBy]
   );
-
-  const filteredSessions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-
-    const filtered = sessions.filter((session) => {
-      if (activeTags.length > 0 && !activeTags.every((t) => session.tags.includes(t))) {
-        return false;
-      }
-
-      if (!query) return true;
-
-      if (session.name.toLowerCase().includes(query)) return true;
-      if (session.summary?.toLowerCase().includes(query)) return true;
-      if (session.tags.some((t) => t.toLowerCase().includes(query))) return true;
-
-      return session.windows.some((win) =>
-        win.tabs.some(
-          (tab) =>
-            tab.title.toLowerCase().includes(query) || tab.url.toLowerCase().includes(query)
-        )
-      );
-    });
-
-    return [...filtered].sort((a, b) => {
-      switch (sortBy) {
-        case 'oldest':
-          return a.createdAt - b.createdAt;
-        case 'name':
-          return a.name.localeCompare(b.name);
-        case 'tabs':
-          return b.tabCount - a.tabCount;
-        case 'newest':
-        default:
-          return b.createdAt - a.createdAt;
-      }
-    });
-  }, [sessions, searchQuery, activeTags, sortBy]);
-
-  const handleToggleTag = (tag: string) => {
-    setSelectedTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
-    );
-  };
-
-  const handleToggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  };
 
   const allVisibleSelected =
     filteredSessions.length > 0 && filteredSessions.every((s) => selectedIds.has(s.id));
@@ -148,18 +93,6 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
     } else {
       setSelectedIds(new Set(filteredSessions.map((s) => s.id)));
     }
-  };
-
-  const handleToggleExpand = (id: string) => {
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
   };
 
   const handleStartEdit = (session: Session) => {
@@ -180,25 +113,20 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       return;
     }
 
-    const parsedTags = editTags
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-
     try {
       await updateSessionMutation.mutateAsync({
         id: sessionId,
         updates: {
           name: trimmedName,
           summary: editSummary.trim() || undefined,
-          tags: parsedTags,
+          tags: parseTags(editTags),
         },
       });
       setEditingSessionId(null);
       onNotify(`Updated Session "${trimmedName}".`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to update Session: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to update Session: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -210,7 +138,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       onNotify(`Restored "${session.name}" (${session.tabCount} tabs).`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to restore "${session.name}": ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to restore "${session.name}": ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -222,7 +150,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       onNotify(`Exported ${sessions.length} Session${sessions.length === 1 ? '' : 's'} to JSON.`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to export Sessions: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to export Sessions: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -237,7 +165,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       onNotify(`Exported "${session.name}" to JSON.`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to export "${session.name}": ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to export "${session.name}": ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -250,7 +178,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
     if (!file) return;
 
     try {
-      const jsonString = await readFileAsText(file);
+      const jsonString = await file.text();
       const result = await importSessionsMutation.mutateAsync(jsonString);
       const summaryParts = [
         `${result.imported} Session${result.imported === 1 ? '' : 's'} imported`,
@@ -264,7 +192,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       onNotify(`Import completed: ${summaryParts.join(', ')}.`, 'success');
     } catch (error) {
       onNotify(
-        `Import failed: ${error instanceof Error ? error.message : 'Invalid JSON file'}`,
+        `Import failed: ${getErrorMessage(error, 'Invalid JSON file')}`,
         'error'
       );
     }
@@ -294,23 +222,11 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       }
     } catch (error) {
       onNotify(
-        `Delete failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Delete failed: ${getErrorMessage(error)}`,
         'error'
       );
     } finally {
       setDeleteTarget(null);
-    }
-  };
-
-  const handleOpenSingleTab = async (url: string, title: string) => {
-    try {
-      await chrome.tabs.create({ url, active: false });
-      onNotify(`Opened "${title}" in a background tab.`, 'info');
-    } catch (error) {
-      onNotify(
-        `Failed to open tab: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        'error'
-      );
     }
   };
 
@@ -325,7 +241,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
       onNotify(`Removed tab "${tab.title || tab.url}" from Session.`, 'success');
     } catch (error) {
       onNotify(
-        `Failed to remove tab: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        `Failed to remove tab: ${getErrorMessage(error)}`,
         'error'
       );
     }
@@ -396,7 +312,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
         <FilterControls
           selectedTags={selectedTags}
           availableTags={availableTags}
-          onToggleTag={handleToggleTag}
+          onToggleTag={toggleTag}
         />
 
         {/* Bulk actions bar */}
@@ -475,7 +391,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
                       type="checkbox"
                       aria-label={`Select ${session.name}`}
                       checked={isSelected}
-                      onChange={() => handleToggleSelect(session.id)}
+                      onChange={() => toggleSelected(session.id)}
                       className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                     />
 
@@ -570,7 +486,7 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleToggleExpand(session.id)}
+                                onClick={() => toggleExpanded(session.id)}
                                 aria-expanded={isExpanded}
                                 className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
                               >
@@ -632,99 +548,22 @@ export function SessionsTab({ onNotify }: SessionsTabProps) {
                         This Session has no tabs remaining.
                       </p>
                     ) : (
-                      <div className="space-y-4">
-                        {session.windows.map((win, windowIndex) => (
-                          <div key={`${session.id}-win-${windowIndex}`} className="space-y-1.5">
-                            {session.windows.length > 1 && (
-                              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-                                Window {windowIndex + 1} ({win.tabs.length} tabs)
-                                {win.incognito ? ' • Incognito' : ''}
-                              </h3>
-                            )}
-
-                            <ul className="divide-y divide-gray-200 rounded-md border border-gray-200 bg-white dark:divide-gray-700 dark:border-gray-700 dark:bg-gray-800">
-                              {win.tabs.map((tab, tabIndex) => {
-                                const hasGroup =
-                                  typeof tab.groupId === 'number' && tab.groupId !== -1;
-
-                                return (
-                                  <li
-                                    key={`${session.id}-${windowIndex}-${tabIndex}-${tab.url}`}
-                                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
-                                  >
-                                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                      {tab.favicon ? (
-                                        <img
-                                          src={tab.favicon}
-                                          alt=""
-                                          className="h-4 w-4 flex-shrink-0 rounded-sm"
-                                        />
-                                      ) : (
-                                        <span
-                                          aria-hidden="true"
-                                          className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-sm bg-gray-200 text-[10px] text-gray-500 dark:bg-gray-700 dark:text-gray-400"
-                                        >
-                                          •
-                                        </span>
-                                      )}
-
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-2">
-                                          <span className="truncate font-medium text-gray-900 dark:text-gray-100">
-                                            {tab.title || tab.url}
-                                          </span>
-                                          {tab.pinned && (
-                                            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                                              Pinned
-                                            </span>
-                                          )}
-                                          {hasGroup && (
-                                            <span
-                                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${getTabGroupBadgeClass(tab.groupColor)}`}
-                                            >
-                                              {tab.groupTitle || 'Tab Group'}
-                                            </span>
-                                          )}
-                                        </div>
-                                        <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-                                          {tab.url}
-                                        </p>
-                                      </div>
-                                    </div>
-
-                                    <div className="flex flex-shrink-0 items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        aria-label={`Open tab ${tab.title || tab.url}`}
-                                        onClick={() => handleOpenSingleTab(tab.url, tab.title || tab.url)}
-                                        className="rounded px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
-                                      >
-                                        Open
-                                      </button>
-                                      <button
-                                        type="button"
-                                        aria-label={`Remove tab ${tab.title || tab.url}`}
-                                        disabled={removeTabMutation.isPending}
-                                        onClick={() =>
-                                          handleRemoveTab(
-                                            session.id,
-                                            windowIndex,
-                                            tabIndex,
-                                            tab
-                                          )
-                                        }
-                                        className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-900/30"
-                                      >
-                                        Remove
-                                      </button>
-                                    </div>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        ))}
-                      </div>
+                      <SavedTabList
+                        windows={session.windows}
+                        onNotify={onNotify}
+                        showFlags
+                        renderActions={(tab, windowIndex, tabIndex) => (
+                          <button
+                            type="button"
+                            aria-label={`Remove tab ${tab.title || tab.url}`}
+                            disabled={removeTabMutation.isPending}
+                            onClick={() => handleRemoveTab(session.id, windowIndex, tabIndex, tab)}
+                            className="rounded px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-900/30"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      />
                     )}
                   </div>
                 )}

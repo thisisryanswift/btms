@@ -29,3 +29,26 @@ export function ToggleSwitch({ checked, onChange, disabled = false, label, id }:
     </button>
   );
 }
+
+interface ToggleRowProps extends Pick<ToggleSwitchProps, 'label' | 'checked' | 'onChange'> {
+  description: string;
+  /** Draw a line above, to separate it from the row before */
+  divider?: boolean;
+}
+
+/** Setting with a title and description on the left and its switch on the right */
+export function ToggleRow({ description, divider = false, ...toggle }: ToggleRowProps) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-4 ${
+        divider ? 'border-t border-gray-100 pt-4 dark:border-gray-700' : ''
+      }`}
+    >
+      <div>
+        <p className="text-sm font-medium text-gray-700 dark:text-gray-300">{toggle.label}</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400">{description}</p>
+      </div>
+      <ToggleSwitch {...toggle} />
+    </div>
+  );
+}
